@@ -18,10 +18,13 @@ export default function Componente({
   externo = null,
   onAgregarExterno,
   onQuitarExterno,
+  onUsarComponentePorId,
+  buscandoComponentePorId = false,
 }) {
   const [seleccion, setSeleccion] = useState("");
   const [preguntarExterno, setPreguntarExterno] = useState(false);
   const [seleccionExterna, setSeleccionExterna] = useState("");
+  const [idExterno, setIdExterno] = useState("");
 
   const handleAgregar = () => {
     if (!seleccion) return;
@@ -34,6 +37,13 @@ export default function Componente({
     onAgregarExterno?.(seleccionExterna);
     setPreguntarExterno(false);
     setSeleccionExterna("");
+  };
+
+  const handleUsarPorId = () => {
+    if (!idExterno.trim()) return;
+    onUsarComponentePorId?.(idExterno.trim());
+    setPreguntarExterno(false);
+    setIdExterno("");
   };
 
   const sinReferenciasDeEjemplo = opciones.length === 0 && !extra;
@@ -64,16 +74,20 @@ export default function Componente({
         )}
       </div>
 
-      {sinReferenciasDeEjemplo && !externo && (
+      {!externo && (
         <div style={{ background: "#fffbeb", border: "1px solid #fde68a", borderRadius: "8px", padding: "10px 14px", marginBottom: "14px" }}>
           {!preguntarExterno ? (
             <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-              <span style={{ fontSize: "13px", fontWeight: "600", color: "#92400e" }}>
-                No hay Referencias Operativas de Ejemplo disponibles.
-              </span>
+              {sinReferenciasDeEjemplo && (
+                <span style={{ fontSize: "13px", fontWeight: "600", color: "#92400e" }}>
+                  No hay Referencias Operativas de Ejemplo disponibles.
+                </span>
+              )}
               <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
                 <span style={{ fontSize: "13px", color: "#92400e" }}>
-                  ¿Desea utilizar un Componente externo?
+                  {sinReferenciasDeEjemplo
+                    ? "¿Desea utilizar un Componente externo?"
+                    : "¿Ninguna Referencia de Ejemplo le sirve? Puede usar un Componente externo en su lugar."}
                 </span>
                 <button className="btn ghost" onClick={() => setPreguntarExterno(true)} disabled={loading} style={{ padding: "6px 14px", fontSize: "12px" }}>
                   Sí, elegir uno
@@ -81,24 +95,49 @@ export default function Componente({
               </div>
             </div>
           ) : (
-            <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-              <select
-                value={seleccionExterna}
-                onChange={(e) => setSeleccionExterna(e.target.value)}
-                disabled={loading}
-                style={{ padding: "8px 10px", border: "1px solid #dcdfe6", borderRadius: "6px", fontSize: "13px", background: "#fff", minWidth: "260px" }}
-              >
-                <option value="">Seleccione un Componente externo...</option>
-                {opcionesExternas.map((o) => (
-                  <option key={o.key} value={o.key}>{o.label}</option>
-                ))}
-              </select>
-              <button className="btn primary" onClick={handleUsarExterno} disabled={!seleccionExterna || loading} style={{ padding: "6px 16px", fontSize: "13px" }}>
-                Usar este Componente
-              </button>
-              <button className="btn ghost" onClick={() => setPreguntarExterno(false)} disabled={loading} style={{ padding: "6px 14px", fontSize: "12px" }}>
-                Cancelar
-              </button>
+            <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                <select
+                  value={seleccionExterna}
+                  onChange={(e) => setSeleccionExterna(e.target.value)}
+                  disabled={loading}
+                  style={{ padding: "8px 10px", border: "1px solid #dcdfe6", borderRadius: "6px", fontSize: "13px", background: "#fff", minWidth: "260px" }}
+                >
+                  <option value="">Seleccione un Componente externo...</option>
+                  {opcionesExternas.map((o) => (
+                    <option key={o.key} value={o.key}>{o.label}</option>
+                  ))}
+                </select>
+                <button className="btn primary" onClick={handleUsarExterno} disabled={!seleccionExterna || loading} style={{ padding: "6px 16px", fontSize: "13px" }}>
+                  Usar este Componente
+                </button>
+              </div>
+
+              <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                <div style={{ flex: 1, borderTop: "1px dashed #fde68a" }} />
+                <span style={{ fontSize: "11.5px", fontWeight: "600", color: "#b45309" }}>O</span>
+                <div style={{ flex: 1, borderTop: "1px dashed #fde68a" }} />
+              </div>
+
+              <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                <input
+                  type="text"
+                  value={idExterno}
+                  onChange={(e) => setIdExterno(e.target.value)}
+                  disabled={loading || buscandoComponentePorId}
+                  placeholder="¿No tiene el nombre? Ingrese el ID del Componente..."
+                  style={{ padding: "8px 10px", border: "1px solid #dcdfe6", borderRadius: "6px", fontSize: "13px", background: "#fff", minWidth: "260px" }}
+                />
+                <button className="btn primary" onClick={handleUsarPorId} disabled={!idExterno.trim() || loading || buscandoComponentePorId} style={{ padding: "6px 16px", fontSize: "13px" }}>
+                  {buscandoComponentePorId ? "Buscando..." : "Usar este ID"}
+                </button>
+              </div>
+
+              <div>
+                <button className="btn ghost" onClick={() => setPreguntarExterno(false)} disabled={loading} style={{ padding: "6px 14px", fontSize: "12px" }}>
+                  Cancelar
+                </button>
+              </div>
             </div>
           )}
         </div>

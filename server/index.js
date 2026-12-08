@@ -31,6 +31,11 @@ import personasRoutes from './routes/Personas.routes.js'
 import cajaChicaRoutes from './routes/CajaChica.routes.js'
 import negociacionMaterialesRoutes from './routes/NegociacionMateriales.routes.js'
 import webhooksRoutes from './routes/Webhooks.routes.js'
+import resetPasswordCfoRoutes from './routes/ResetPasswordCfo.routes.js'
+import crearUsuarioCfoRoutes from './routes/CrearUsuarioCfo.routes.js'
+import asignarRolesCfoRoutes from './routes/AsignarRolesCfo.routes.js'
+import eliminarGestionReferenciaRoutes from './routes/EliminarGestionReferencia.routes.js'
+import crearPersonaColaboradorRoutes from './routes/CrearPersonaColaborador.routes.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const clienteDist = path.join(__dirname, '../client/dist')
@@ -88,6 +93,11 @@ app.use('/api', corsOptions, seguimientoRoutes);
 app.use('/api', corsOptions, actividadRoutes);
 app.use('/api', corsOptions, cajaChicaRoutes);
 app.use('/api', corsOptions, negociacionMaterialesRoutes);
+app.use('/api', corsOptions, resetPasswordCfoRoutes);
+app.use('/api', corsOptions, crearUsuarioCfoRoutes);
+app.use('/api', corsOptions, asignarRolesCfoRoutes);
+app.use('/api', corsOptions, eliminarGestionReferenciaRoutes);
+app.use('/api', corsOptions, crearPersonaColaboradorRoutes);
 
 // En producción, el mismo servidor sirve el build del cliente (client/dist), evitando
 // tener que desplegar y configurar dos servicios/dominios separados.

@@ -27,7 +27,7 @@ function EyeOffIcon() {
   );
 }
 
-export default function PasswordField({ value, onChange, disabled, autoFocus, placeholder, withIcon = false, autoComplete }) {
+export default function PasswordField({ value, onChange, disabled, autoFocus, placeholder, withIcon = false, autoComplete, readOnly, onFocus }) {
   const [visible, setVisible] = useState(false);
 
   return (
@@ -45,6 +45,8 @@ export default function PasswordField({ value, onChange, disabled, autoFocus, pl
         autoFocus={autoFocus}
         placeholder={placeholder}
         autoComplete={autoComplete}
+        readOnly={readOnly}
+        onFocus={onFocus}
         style={{ paddingRight: "44px", paddingLeft: withIcon ? "42px" : undefined }}
       />
       <button

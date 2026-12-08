@@ -471,10 +471,10 @@ app.post('/cajaChicaListar', requirePermission('cfo', 'cajaChica'), async (req, 
     }
 });
 
-// Paso 5 (creación): los 3 catálogos de abajo (Contexto, Sitio, Moneda) se arman a partir de lo
-// ya usado en los 30 registros de CajaChica -- no se inventa un catálogo nuevo ni se usa el
-// catálogo completo de Sitios/Tenants del sistema, tal como se pidió ("usa los contextos/sitios
-// que ya existen entre los registros de Caja Chica").
+// Paso 5 (creación): Contexto y Moneda se arman a partir de lo ya usado en los registros de
+// CajaChica, tal como se pidió originalmente. Sitio, en cambio, trae el catálogo completo de
+// CfoNetCore.dbo.Sitio (mismo patrón que /listarSitios en Cfo.routes.js) porque no todos los
+// Sitios de CFO estaban representados entre los registros existentes de Caja Chica.
 app.post('/cajaChicaContextosUsados', requirePermission('cfo', 'cajaChica'), async (req, res) => {
     try {
         const pool = await conexion(BasesDeDatos.CfoNetCore);
@@ -496,11 +496,10 @@ app.post('/cajaChicaSitiosUsados', requirePermission('cfo', 'cajaChica'), async 
     try {
         const pool = await conexion(BasesDeDatos.CfoNetCore);
         const resultado = await pool.request().query(`
-            SELECT DISTINCT cc.[SitioId], s.[Nombre]
-            FROM [dbo].[CajaChica] cc
-            LEFT JOIN [dbo].[Sitio] s ON s.[Id] = cc.[SitioId]
-            WHERE cc.[SitioId] IS NOT NULL
-            ORDER BY s.[Nombre]
+            SELECT [Id] AS [SitioId], [Nombre]
+            FROM [dbo].[Sitio]
+            WHERE [IsSoftDeleted] = 0
+            ORDER BY [Nombre]
         `);
         return res.json(resultado.recordset);
     } catch (error) {

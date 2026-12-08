@@ -6,6 +6,10 @@ import { AuthProvider, useAuth } from "./auth/AuthContext.jsx";
 import Login from "./auth/Login.jsx";
 import AdminUsuarios, { meta as adminUsuariosMeta } from "./auth/AdminUsuarios.jsx";
 import AdminBitacora, { meta as adminBitacoraMeta } from "./auth/AdminBitacora.jsx";
+import ResetPasswordCfo, { meta as resetPasswordCfoMeta } from "./auth/ResetPasswordCfo.jsx";
+import CrearUsuarioCfo, { meta as crearUsuarioCfoMeta } from "./auth/CrearUsuarioCfo.jsx";
+import AsignarRolesCfo, { meta as asignarRolesCfoMeta } from "./auth/AsignarRolesCfo.jsx";
+import CrearPersonaColaborador, { meta as crearPersonaColaboradorMeta } from "./areas/cfo/CrearPersonaColaborador.jsx";
 import ActividadReciente from "./components/ActividadReciente.jsx";
 import AlertasCampana from "./components/AlertasCampana.jsx";
 
@@ -29,6 +33,10 @@ const adminArea = {
   label: "Administración",
   modules: {
     usuarios: { ...adminUsuariosMeta, Component: AdminUsuarios },
+    resetPasswordCfo: { ...resetPasswordCfoMeta, Component: ResetPasswordCfo },
+    crearUsuarioCfo: { ...crearUsuarioCfoMeta, Component: CrearUsuarioCfo },
+    asignarRolesCfo: { ...asignarRolesCfoMeta, Component: AsignarRolesCfo },
+    crearPersonaColaborador: { ...crearPersonaColaboradorMeta, Component: CrearPersonaColaborador },
   },
 };
 
@@ -194,7 +202,7 @@ function AppShell() {
           </button>
         </div>
         <div className="topbar-right" style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: "6px", paddingRight: "20px" }}>
-          <AlertasCampana />
+          <AlertasCampana onNavigate={handleSelectModule} />
           <div className="topbar-user" ref={userMenuRef}>
             <button className="topbar-user-trigger" onClick={() => setUserMenuOpen((prev) => !prev)}>
               <span className="topbar-user-name">{usuario.nombreCompleto}</span>
@@ -469,11 +477,24 @@ function AppShell() {
             </div>
           ) : (
             <>
-              <div style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "10px" }}>
-                <button className="back-btn" onClick={handleExitModule} title="Salir" style={{ fontSize: "18px", lineHeight: 1 }}>←</button>
-                <div className="breadcrumb">
-                  {currentAreaObj.label === mod.label ? <span>{mod.label}</span> : <>{currentAreaObj.label} › <span>{mod.label}</span></>}
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", marginBottom: "10px" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+                  <button className="back-btn" onClick={handleExitModule} title="Salir" style={{ fontSize: "18px", lineHeight: 1 }}>←</button>
+                  <div className="breadcrumb">
+                    {currentAreaObj.label === mod.label ? <span>{mod.label}</span> : <>{currentAreaObj.label} › <span>{mod.label}</span></>}
+                  </div>
                 </div>
+                {usuario?.isAdmin && !(activeArea === "soporte" && activeModule === "incidentes") && (
+                  <button
+                    type="button"
+                    className="btn soft"
+                    onClick={() => handleSelectModule("soporte", "incidentes")}
+                    title="Ir a la pantalla de Tickets de Soporte"
+                    style={{ padding: "8px 16px", fontSize: "13px" }}
+                  >
+                    🎫 Tickets
+                  </button>
+                )}
               </div>
 
               <div className="panel" style={{ position: "relative" }}>

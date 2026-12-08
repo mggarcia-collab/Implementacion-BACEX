@@ -24,6 +24,7 @@ export default function CambioComponente({ navParams }) {
   const [componenteExtra, setComponenteExtra] = useState("");
   const [opcionesExternas, setOpcionesExternas] = useState([]);
   const [componenteExterno, setComponenteExterno] = useState(null);
+  const [buscandoComponentePorId, setBuscandoComponentePorId] = useState(false);
   const [actualizandoComponente, setActualizandoComponente] = useState(false);
   const showToast = useToast();
 
@@ -95,6 +96,32 @@ export default function CambioComponente({ navParams }) {
 
   const handleQuitarComponenteExterno = () => {
     setComponenteExterno(null);
+  };
+
+  // Segunda forma de llegar a un Componente externo (junto a elegirlo de la lista fija por
+  // Aduana): cuando el usuario ya conoce el Componente_ID exacto que necesita pero no tiene a
+  // mano su nombre para buscarlo en la lista, lo escribe directo aquí. Termina en el mismo
+  // estado `componenteExterno` que la lista -- para la pantalla es la misma cosa, solo cambia
+  // cómo se llegó a él.
+  const handleUsarComponentePorId = async (componenteId) => {
+    setBuscandoComponentePorId(true);
+    try {
+      const resp = await apiFetch(`/componentePorId`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ componenteId })
+      });
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok) {
+        showToast(data?.Message || "Error al buscar el Componente por ID", "warn");
+        return;
+      }
+      setComponenteExterno(data);
+    } catch (error) {
+      showToast("⚠️ Error de conexión con el servidor", "warn");
+    } finally {
+      setBuscandoComponentePorId(false);
+    }
   };
 
   const handleActualizarComponente = async ({ componenteId, autorizador, motivo }) => {
@@ -296,6 +323,8 @@ export default function CambioComponente({ navParams }) {
             externo: componenteExterno,
             onAgregarExterno: handleAgregarComponenteExterno,
             onQuitarExterno: handleQuitarComponenteExterno,
+            onUsarComponentePorId: handleUsarComponentePorId,
+            buscandoComponentePorId,
           },
         })}
         {renderCuadro({

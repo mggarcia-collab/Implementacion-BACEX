@@ -1,7 +1,7 @@
 import { Router } from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { authDb, getPermisosDeUsuario, obtenerOficinasPermitidas, asignarOficinas, registrarActividad } from "../database/authDb.js";
+import { authDb, getPermisosDeUsuario, obtenerOficinasPermitidas, asignarOficinas, registrarActividad, crearAlerta } from "../database/authDb.js";
 import { requireAuth, requireAdmin } from "../middleware/auth.js";
 import { ADUANAS_CANONICAS } from "../aduanas.js";
 
@@ -88,6 +88,53 @@ router.post("/login", async (req, res) => {
     } catch (error) {
         console.error("Error en login:", error);
         return res.status(500).json({ Message: "Error interno del servidor", Error: error.message });
+    }
+});
+
+// Quien olvidó su contraseña no puede loguearse para pedir que se la cambien, así que este
+// endpoint no cambia nada por sí mismo: solo le avisa a todos los administradores activos, por
+// la misma campana de alertas que ya usan, para que uno de ellos se la restablezca manualmente
+// desde Administración → Usuarios (PUT /usuarios/:id/password, más abajo). Sin requireAuth a
+// propósito -- quien llama todavía no tiene sesión. La respuesta es siempre la misma genérica,
+// exista o no ese usuario, para no revelar qué usuarios existen en el sistema.
+router.post("/solicitarResetPassword", (req, res) => {
+    const nombreUsuario = String(req.body?.nombreUsuario || "").trim();
+    if (!nombreUsuario) {
+        return res.status(400).json({ Message: "Ingrese su usuario." });
+    }
+
+    try {
+        const usuario = authDb.prepare(`SELECT id, nombre_completo FROM usuarios WHERE nombre_usuario = ?`).get(nombreUsuario);
+        const admins = authDb.prepare(`SELECT id FROM usuarios WHERE is_admin = 1 AND activo = 1`).all();
+
+        for (const admin of admins) {
+            crearAlerta({
+                usuarioId: admin.id,
+                tipo: "olvido_password",
+                titulo: "🔑 Solicitud de cambio de contraseña",
+                mensaje: usuario
+                    ? `${usuario.nombre_completo} (usuario: ${nombreUsuario}) olvidó su contraseña y solicita que se la restablezcan.`
+                    : `Alguien intentó solicitar cambio de contraseña con el usuario "${nombreUsuario}", que no existe en el sistema.`,
+                referencia: nombreUsuario,
+                moduloSugerido: { areaKey: "__admin__", moduloKey: "usuarios", moduloLabel: "Usuarios" },
+            });
+        }
+
+        registrarActividad({
+            usuarioId: usuario?.id || null,
+            usuarioNombre: usuario?.nombre_completo || nombreUsuario,
+            areaKey: "auth",
+            areaLabel: "Autenticación",
+            moduloKey: "login",
+            moduloLabel: "Inicio de Sesión",
+            accion: "Solicitó cambio de contraseña (olvidó su contraseña)",
+            referencia: nombreUsuario,
+        });
+
+        return res.json({ Message: "Se notificó a los administradores. Te contactarán para restablecer tu contraseña." });
+    } catch (error) {
+        console.error("Error en solicitarResetPassword:", error);
+        return res.status(500).json({ Message: "Error interno del servidor" });
     }
 });
 

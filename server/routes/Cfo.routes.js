@@ -442,6 +442,126 @@ app.post('/aplicarIndicadorImpuestoSalesOrder', requirePermission('cfo', 'indica
     }
 });
 
+// Cambio de Canal/Oficina de Venta/Organización/Centro Suministrador de UNA Sales Order a la
+// vez (a diferencia de Indicador de Impuesto, que sí es de varias): según el Command real de
+// UpdateCanalSalesOrder, los 4 campos se editan juntos y libremente a mano (no son catálogos
+// cerrados), así que la pantalla busca la Referencia, trae sus 4 valores actuales para
+// precargar el formulario, y el usuario edita los que necesite antes de guardar. Sin
+// restricción por Aduana (a diferencia de la mayoría de módulos de este archivo), tal como se
+// pidió explícitamente para este módulo.
+app.post('/buscarCanalSalesOrder', requirePermission('cfo', 'cambioCanal'), async (req, res) => {
+    try {
+        const referencia = String(req.body.referencia || "").trim();
+        if (!referencia) {
+            return res.status(400).json({ Message: "Ingrese la Referencia Operativa." });
+        }
+
+        const pool = await conexion(BasesDeDatos.CfoNetCore);
+        const resultado = await pool.request()
+            .input('referencia', sql.VarChar, referencia)
+            .query(`
+                SELECT [Id], [ReferenciaOperativa], [Canal], [OficinaVenta], [Organizacion], [CentroSuministrador]
+                FROM [dbo].[SalesOrder]
+                WHERE [ReferenciaOperativa] = @referencia AND [IsSoftDeleted] = 0
+            `);
+
+        if (resultado.recordset.length === 0) {
+            return res.status(404).json({ Message: "No se encontró esa Sales Order." });
+        }
+
+        return res.json(resultado.recordset[0]);
+    } catch (error) {
+        console.error("Error en buscarCanalSalesOrder:", error);
+        return res.status(500).json({ Message: "Error al buscar la Sales Order", Error: error.message });
+    }
+});
+
+app.post('/aplicarCanalSalesOrder', requirePermission('cfo', 'cambioCanal'), async (req, res) => {
+    try {
+        const { referencia, Canal, CentroSuministrador, OficinaVenta, Organizacion, ModifiedBy } = req.body;
+        const referenciaTrim = String(referencia || "").trim();
+
+        if (!referenciaTrim) {
+            return res.status(400).json({ Message: "Ingrese la Referencia Operativa." });
+        }
+        if (!ModifiedBy) {
+            return res.status(400).json({ Message: "El usuario que autoriza (ModifiedBy) es requerido." });
+        }
+
+        // Revalida justo antes de aplicar (no confiar solo en la búsqueda que ya se hizo en
+        // pantalla) para no mandarle a Azure una Referencia que ya no existe o se eliminó.
+        const pool = await conexion(BasesDeDatos.CfoNetCore);
+        const validacion = await pool.request()
+            .input('referencia', sql.VarChar, referenciaTrim)
+            .query(`
+                SELECT [Id], [Canal], [OficinaVenta], [Organizacion], [CentroSuministrador]
+                FROM [dbo].[SalesOrder]
+                WHERE [ReferenciaOperativa] = @referencia AND [IsSoftDeleted] = 0
+            `);
+
+        if (validacion.recordset.length === 0) {
+            return res.status(404).json({ Message: "No se encontró esa Sales Order." });
+        }
+        const actual = validacion.recordset[0];
+
+        const resp = await fetch("https://cfows.azurewebsites.net/api/SalesOrder/UpdateCanalSalesOrder", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                ModifiedBy,
+                List: [{
+                    Id: actual.Id,
+                    Canal: Canal ?? null,
+                    CentroSuministrador: CentroSuministrador ?? null,
+                    OficinaVenta: OficinaVenta ?? null,
+                    Organizacion: Organizacion ?? null
+                }]
+            })
+        });
+
+        if (!resp.ok) {
+            const errData = await resp.text();
+            console.error(`SalesOrder/UpdateCanalSalesOrder → HTTP ${resp.status} para ${referenciaTrim}:`, errData);
+            return res.status(resp.status).json({ Message: "Error al comunicarse con el servicio externo", Detail: errData });
+        }
+
+        const data = await resp.json().catch(() => null);
+        console.log(`SalesOrder/UpdateCanalSalesOrder → ${referenciaTrim}:`, JSON.stringify(data));
+
+        if (data?.IsValid === false) {
+            return res.status(400).json({ Message: mensajeDeAzure(data) || "Azure rechazó la solicitud." });
+        }
+
+        registrarActividad({
+            usuarioId: req.user.id,
+            usuarioNombre: req.user.nombreCompleto,
+            areaKey: "cfo",
+            areaLabel: "CFO",
+            moduloKey: "cambioCanal",
+            moduloLabel: "Cambio de Canal",
+            accion: "Actualizó Canal/Oficina de Venta/Organización/Centro Suministrador",
+            referencia: referenciaTrim,
+            antes: {
+                Canal: actual.Canal ?? "—",
+                "Centro Suministrador": actual.CentroSuministrador ?? "—",
+                "Oficina de Venta": actual.OficinaVenta ?? "—",
+                Organización: actual.Organizacion ?? "—"
+            },
+            despues: {
+                Canal: Canal || "—",
+                "Centro Suministrador": CentroSuministrador || "—",
+                "Oficina de Venta": OficinaVenta || "—",
+                Organización: Organizacion || "—"
+            }
+        });
+
+        return res.status(200).json({ Message: "Sales Order actualizada con éxito.", Data: data });
+    } catch (error) {
+        console.error("Error en aplicarCanalSalesOrder:", error);
+        return res.status(500).json({ Message: "Error interno del servidor", Error: error.message });
+    }
+});
+
 app.post('/documentosPorReferencia', requirePermission('cfo', 'habDoc'), async (req, res) => {
     try {
         const { referencia, referencias, sp, sps, documentoFiscal, documentosFiscales, documentoSap, documentosSap, codigoErp } = req.body;
@@ -991,6 +1111,265 @@ app.post('/eliminarDocumento', requirePermission('cfo', 'elimDoc'), async (req, 
     }
 });
 
+// Módulo Reclasificación de Documentos: busca documentos igual que Eliminar Documento (mismo
+// criterio: Referencia/SP/Documento Fiscal/Documento SAP + filtro opcional de Código ERP), pero
+// en vez de eliminarlos los reasigna a otra Referencia Operativa, vía
+// api/Documento/ReclasificarReferenciaOperativa. Rutas separadas (no se reutilizan
+// documentosParaEliminar/codigosErpParaEliminar) porque cada módulo tiene su propio permiso.
+app.post('/documentosParaReclasificar', requirePermission('cfo', 'reclasificarDocumento'), async (req, res) => {
+    try {
+        const { referencia, referencias, sp, sps, documentoFiscal, documentosFiscales, documentoSap, documentosSap, codigoErp } = req.body;
+        const listaReferencias = normalizarLista(referencias, referencia);
+        const listaSps = normalizarLista(sps, sp);
+        const listaFiscales = normalizarLista(documentosFiscales, documentoFiscal);
+        const listaSap = normalizarLista(documentosSap, documentoSap);
+
+        if (listaReferencias.length === 0 && listaSps.length === 0 && listaFiscales.length === 0 && listaSap.length === 0) {
+            return res.status(400).json({ Message: "Ingrese al menos un criterio de búsqueda: Referencia Operativa, SP, Número de Documento Fiscal o Número de Documento SAP." });
+        }
+
+        const pool = await conexion(BasesDeDatos.CfoNetCore);
+        const request = pool.request();
+        const condiciones = condicionesIdentificadoresDocumento(request, {
+            referencias: listaReferencias,
+            sps: listaSps,
+            documentosFiscales: listaFiscales,
+            documentosSap: listaSap
+        }, "doc");
+        request.input('codigoErp', sql.VarChar, codigoErp ? String(codigoErp).trim() : null);
+
+        // Columnas tal como las pidió el usuario (consulta de SSMS que ya usaba para ubicar el
+        // documento correcto a mano antes de reclasificarlo manualmente) -- se condensa en el
+        // mismo WHERE dinámico por Referencia/SP/Documento Fiscal/Documento SAP que ya usan los
+        // demás módulos de Documento, más el filtro opcional de Código ERP. A diferencia de
+        // documentosParaEliminar (que usa OUTER APPLY TOP 1 para no duplicar filas), aquí se
+        // deja el LEFT JOIN directo a DocumentoDetalle/MaterialProveedor/MaterialTenant tal
+        // como en la consulta original: un documento con varias líneas de material aparece una
+        // vez por línea, lo cual es la intención (ver el detalle de cada línea antes de elegir
+        // cuál documento reclasificar). Documento_ID es siempre el mismo para esas filas
+        // repetidas, así que "Reclasificar" sobre cualquiera de ellas aplica al mismo documento.
+        const resultado = await request
+            .query(`
+                SELECT
+                    d.Id AS Documento_ID,
+                    pr.Nombre AS Proveedor,
+                    pr.PersonaId AS Proveedor_PersonaId,
+                    c.Id AS Cliente_ID,
+                    c.Nombre AS Cliente,
+                    d.Discriminator AS Tipo_Documento,
+                    d.ReferenciaOperativa AS Referencia_Operativa,
+                    d.NumeroDocumentoFiscal AS Numero_DocumentoFiscal,
+                    d.TotalMonto AS Monto_Documento,
+                    CASE
+                        WHEN d.DueñoDocumento_Value = 1 THEN 'Vesta'
+                        WHEN d.DueñoDocumento_Value = 2 THEN 'Cliente'
+                        ELSE 'Desconocido'
+                    END AS Dueñodocumento_value,
+                    d.ReembolsoStatus_Value,
+                    DD.PrecioVenta,
+                    DD.Impuesto,
+                    d.Moneda_Value,
+                    d.FlagTasaDeSeguridad,
+                    rc.NumeroDocumentoSap AS NumeroDocumento_Sap,
+                    sp.FechaPago AS Fecha_Solicitud_Pago,
+                    p.CreatedDate AS Fecha_Creacion_Pago,
+                    p.FechaDigitalizacion AS Fecha_Oficial_Pago,
+                    sp.[Unique] AS Numero_SolicitudDePago,
+                    p.ReferenciaBancaria,
+                    p.RegistroSap AS Registro_Sap,
+                    MP.Descripcion AS MaterialProveedor,
+                    MP.Id AS MaterialProveedor_ID,
+                    MT.CodigoErpReembolso,
+                    MT.CuentaMayor,
+                    d.CreatedBy,
+                    CASE
+                        WHEN d.IsSoftDeleted = 0 THEN 'Habilitado'
+                        WHEN d.IsSoftDeleted = 1 THEN 'Eliminado'
+                        ELSE 'Desconocido'
+                    END AS IsSoftDeleted,
+                    d.CreatedDate AS Fecha,
+                    d.RegistroContableFacturaId,
+                    d.RegistroContableId,
+                    rc.MensajeSap
+                FROM Documento d
+                LEFT JOIN SolicitudDePago AS sp ON (d.Id = sp.Id)
+                LEFT JOIN Pago p ON (sp.PagoId = p.Id)
+                LEFT JOIN Cliente c ON (d.ClienteId = c.Id)
+                LEFT JOIN Proveedor pr ON (d.ProveedorId = pr.Id)
+                LEFT JOIN RegistroContable rc ON (d.RegistroContableId = rc.Id)
+                LEFT JOIN dbo.DocumentoDetalle DD ON DD.DocumentoId = d.Id
+                LEFT JOIN dbo.MaterialProveedor MP ON MP.Id = DD.MaterialProveedorId
+                LEFT JOIN MaterialTenant MT ON MP.MaterialTenantId = MT.Id
+                WHERE (${condiciones.join(" OR ")})
+                  AND d.IsSoftDeleted = '0'
+                  AND (@codigoErp IS NULL OR MT.CodigoErpReembolso = @codigoErp)
+                ORDER BY d.ReferenciaOperativa ASC, MP.Descripcion ASC
+            `);
+
+        const permitidasAduana = await referenciasPermitidasPorAduana(req, resultado.recordset.map((r) => r.Referencia_Operativa));
+        const filas = permitidasAduana === null
+            ? resultado.recordset
+            : resultado.recordset.filter((r) => permitidasAduana.has(r.Referencia_Operativa));
+
+        if (resultado.recordset.length > 0 && filas.length === 0) {
+            return res.status(403).json({ Message: MENSAJE_FUERA_DE_ADUANA });
+        }
+
+        return res.json(filas);
+
+    } catch (error) {
+        console.error("Error en documentosParaReclasificar:", error);
+        return res.status(500).json({ Message: "Error al obtener documentos", Error: error.message });
+    }
+});
+
+app.post('/codigosErpParaReclasificar', requirePermission('cfo', 'reclasificarDocumento'), async (req, res) => {
+    try {
+        const { referencia, referencias, sp, sps, documentoFiscal, documentosFiscales, documentoSap, documentosSap } = req.body;
+        const listaReferencias = normalizarLista(referencias, referencia);
+        const listaSps = normalizarLista(sps, sp);
+        const listaFiscales = normalizarLista(documentosFiscales, documentoFiscal);
+        const listaSap = normalizarLista(documentosSap, documentoSap);
+
+        if (listaReferencias.length === 0 && listaSps.length === 0 && listaFiscales.length === 0 && listaSap.length === 0) {
+            return res.json([]);
+        }
+
+        const pool = await conexion(BasesDeDatos.CfoNetCore);
+        const request = pool.request();
+        const condiciones = condicionesIdentificadoresDocumento(request, {
+            referencias: listaReferencias,
+            sps: listaSps,
+            documentosFiscales: listaFiscales,
+            documentosSap: listaSap
+        }, "erp");
+
+        const resultado = await request.query(`
+            SELECT DISTINCT MT.CodigoErpReembolso AS CodigoErp, d.ReferenciaOperativa
+            FROM Documento d
+            LEFT JOIN SolicitudDePago AS sp ON (d.Id = sp.Id)
+            LEFT JOIN RegistroContable rc ON (d.RegistroContableId = rc.Id)
+            JOIN dbo.DocumentoDetalle DD ON DD.DocumentoId = d.Id
+            JOIN dbo.MaterialProveedor MP ON MP.Id = DD.MaterialProveedorId
+            JOIN dbo.MaterialTenant MT ON MT.Id = MP.MaterialTenantId
+            WHERE (${condiciones.join(" OR ")})
+              AND d.IsSoftDeleted = '0'
+              AND MT.CodigoErpReembolso IS NOT NULL
+        `);
+
+        const permitidasAduana = await referenciasPermitidasPorAduana(req, resultado.recordset.map((r) => r.ReferenciaOperativa));
+        const codigosPermitidos = new Set(
+            resultado.recordset
+                .filter((r) => permitidasAduana === null || permitidasAduana.has(r.ReferenciaOperativa))
+                .map((r) => r.CodigoErp)
+        );
+
+        return res.json([...codigosPermitidos].sort());
+
+    } catch (error) {
+        console.error("Error en codigosErpParaReclasificar:", error);
+        return res.status(500).json({ Message: "Error al obtener códigos ERP", Error: error.message });
+    }
+});
+
+app.post('/reclasificarDocumento', requirePermission('cfo', 'reclasificarDocumento'), async (req, res) => {
+    try {
+        const { DocumentoId, ModifiedBy, NuevaReferenciaOperativa } = req.body;
+        const nuevaReferenciaTrim = (NuevaReferenciaOperativa || "").trim();
+
+        if (!DocumentoId) {
+            return res.status(400).json({ Message: "El documento es requerido." });
+        }
+        if (!ModifiedBy) {
+            return res.status(400).json({ Message: "El usuario que autoriza (ModifiedBy) es requerido." });
+        }
+        if (!nuevaReferenciaTrim) {
+            return res.status(400).json({ Message: "Debe indicar la nueva Referencia Operativa." });
+        }
+
+        const pool = await conexion(BasesDeDatos.CfoNetCore);
+        const validacion = await pool.request()
+            .input('documentoId', sql.UniqueIdentifier, DocumentoId)
+            .query(`
+                SELECT [IsSoftDeleted], [ReferenciaOperativa]
+                FROM [dbo].[Documento]
+                WHERE [Id] = @documentoId
+            `);
+
+        if (validacion.recordset.length === 0) {
+            return res.status(404).json({ Message: "No se encontró el documento." });
+        }
+        const { IsSoftDeleted, ReferenciaOperativa: referenciaActual } = validacion.recordset[0];
+
+        if (IsSoftDeleted) {
+            return res.status(400).json({ Message: "El documento está eliminado, no se puede reclasificar." });
+        }
+        if (referenciaActual && referenciaActual.trim().toUpperCase() === nuevaReferenciaTrim.toUpperCase()) {
+            return res.status(400).json({ Message: "La nueva Referencia Operativa debe ser distinta a la actual." });
+        }
+        // Se valida Aduana tanto de la Referencia actual como de la nueva: un usuario
+        // restringido por Aduana no debe poder mover un documento hacia (ni venir de) una
+        // Referencia fuera de las Aduanas que tiene asignadas.
+        if (!(await referenciaPermitidaPorAduana(req, referenciaActual))) {
+            return res.status(403).json({ Message: MENSAJE_FUERA_DE_ADUANA });
+        }
+        if (!(await referenciaPermitidaPorAduana(req, nuevaReferenciaTrim))) {
+            return res.status(403).json({ Message: MENSAJE_FUERA_DE_ADUANA });
+        }
+
+        const poolHr = await conexion(BasesDeDatos.HojaDeRuta);
+        const existeHr = await poolHr.request()
+            .input('referencia', sql.VarChar, nuevaReferenciaTrim)
+            .query(`SELECT TOP 1 1 AS Existe FROM HojaRuta WHERE NumeroHojaRuta = @referencia`);
+        if (existeHr.recordset.length === 0) {
+            return res.status(404).json({ Message: "No existe Hoja de Ruta para la nueva Referencia Operativa." });
+        }
+
+        // CorreosAdd: el correo BAC-EX de quien ejecuta la reclasificación (no el del
+        // autorizador elegido en ModifiedBy), para que a esa persona también le llegue la
+        // notificación de Azure, no solo a los destinatarios por defecto del documento.
+        const correosAdd = req.user.correo ? [req.user.correo] : [];
+
+        const resp = await fetch("https://cfows.azurewebsites.net/api/Documento/ReclasificarReferenciaOperativa", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ DocumentoId, NuevaReferenciaOperativa: nuevaReferenciaTrim, ModifiedBy, EnviarCorreo: true, CorreosAdd: correosAdd })
+        });
+
+        if (!resp.ok) {
+            const errData = await resp.text();
+            console.error(`ReclasificarReferenciaOperativa → HTTP ${resp.status} para ${DocumentoId}:`, errData);
+            return res.status(resp.status).json({ Message: "Error al comunicarse con el servicio externo", Detail: errData });
+        }
+
+        const data = await resp.json().catch(() => null);
+        console.log(`ReclasificarReferenciaOperativa → ${DocumentoId}:`, JSON.stringify(data));
+
+        if (data?.IsValid === false) {
+            return res.status(400).json({ Message: mensajeDeAzure(data) || "Azure rechazó la solicitud." });
+        }
+
+        registrarActividad({
+            usuarioId: req.user.id,
+            usuarioNombre: req.user.nombreCompleto,
+            areaKey: "cfo",
+            areaLabel: "CFO",
+            moduloKey: "reclasificarDocumento",
+            moduloLabel: "Reclasificación de Documentos",
+            accion: "Reclasificó documento a otra Referencia Operativa",
+            referencia: referenciaActual || DocumentoId,
+            antes: { ReferenciaOperativa: referenciaActual },
+            despues: { ReferenciaOperativa: nuevaReferenciaTrim }
+        });
+
+        return res.status(200).json({ Message: "Documento reclasificado con éxito", Data: data });
+
+    } catch (error) {
+        console.error("Error en reclasificarDocumento:", error);
+        return res.status(500).json({ Message: "Error interno del servidor", Error: error.message });
+    }
+});
+
 app.post('/contrarecibosPorCodigo', requirePermission('cfo', 'contrarecibo'), async (req, res) => {
     try {
         const { codigoInterno, codigosInternos } = req.body;
@@ -1432,6 +1811,59 @@ app.post('/componenteExternoPorAduana', requirePermission('cfo', 'cambio'), asyn
     } catch (error) {
         console.error("Error en componenteExternoPorAduana:", error);
         return res.status(500).json({ Message: "Error al buscar el Componente externo", Error: error.message });
+    }
+});
+
+// Igual que componenteExternoPorAduana, pero para cuando el usuario ya conoce el Componente_ID
+// exacto que necesita (porque no tiene a mano el nombre para buscarlo entre las Referencias de
+// Ejemplo ni entre los Componentes externos fijos por Aduana) y quiere escribirlo directo.
+const REGEX_GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+app.post('/componentePorId', requirePermission('cfo', 'cambio'), async (req, res) => {
+    try {
+        const componenteId = String(req.body.componenteId || "").trim();
+        if (!componenteId) {
+            return res.status(400).json({ Message: "Debe indicar el ID del Componente." });
+        }
+        if (!REGEX_GUID.test(componenteId)) {
+            return res.status(400).json({ Message: "Ese ID no tiene el formato correcto (debe ser un GUID)." });
+        }
+
+        const pool = await conexion(BasesDeDatos.CfoNetCore);
+        const resultado = await pool.request()
+            .input('id', sql.UniqueIdentifier, componenteId)
+            .query(`
+                SELECT TOP 1
+                    C.ID AS Componente_ID,
+                    C.Descripcion,
+                    SO.CentroSuministrador,
+                    SO.OficinaVenta
+                FROM [dbo].[Componente] C
+                LEFT JOIN [dbo].[SalesOrderDetalle] SD ON SD.ComponenteID = C.ID
+                LEFT JOIN [dbo].[SalesOrder] SO ON SO.id = SD.salesOrderId
+                WHERE C.ID = @id
+                ORDER BY CASE WHEN SO.IsSoftDeleted = 0 THEN 0 ELSE 1 END
+            `);
+        const fila = resultado.recordset[0];
+        if (!fila || !fila.Componente_ID) {
+            return res.status(404).json({ Message: "No se encontró ningún Componente con ese ID." });
+        }
+        if (!fila.OficinaVenta || !fila.CentroSuministrador) {
+            return res.status(404).json({ Message: "Ese Componente no tiene ninguna Referencia Operativa de la cual tomar Oficina de Venta / Centro Suministrador." });
+        }
+
+        return res.json({
+            ReferenciaOperativa: "Ingresado por ID",
+            SalesOrderDetalleId: null,
+            Componente_ID: fila.Componente_ID,
+            Descripcion: fila.Descripcion,
+            CentroSuministrador: fila.CentroSuministrador,
+            OficinaVenta: fila.OficinaVenta,
+            IsSoftDeleted: false,
+            ObservacionLongitud: 0,
+        });
+    } catch (error) {
+        console.error("Error en componentePorId:", error);
+        return res.status(500).json({ Message: "Error al buscar el Componente por ID", Error: error.message });
     }
 });
 

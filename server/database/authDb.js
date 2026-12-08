@@ -139,6 +139,25 @@ try {
 } catch {
   // La columna ya existe, no hay nada que hacer.
 }
+// Módulo de BAC-EX sugerido para una alerta (ej. "ticket_nuevo"), detectado por
+// server/incidenteModulos.js a partir del asunto del correo del ticket -- permite que la
+// campanita muestre un enlace directo al módulo correcto en vez de que el usuario tenga que
+// adivinarlo o ir a buscarlo en la guía de Incidentes. Quedan NULL cuando no se detectó nada.
+try {
+  authDb.exec(`ALTER TABLE alertas ADD COLUMN modulo_area_key TEXT`);
+} catch {
+  // La columna ya existe, no hay nada que hacer.
+}
+try {
+  authDb.exec(`ALTER TABLE alertas ADD COLUMN modulo_key TEXT`);
+} catch {
+  // La columna ya existe, no hay nada que hacer.
+}
+try {
+  authDb.exec(`ALTER TABLE alertas ADD COLUMN modulo_label TEXT`);
+} catch {
+  // La columna ya existe, no hay nada que hacer.
+}
 
 // null = sin restricción (ve todas las Aduanas/Oficinas, el comportamiento de siempre);
 // array = restringido solo a esos códigos de OficinaVenta.
@@ -234,7 +253,7 @@ export function resolverUsuarioIdPorCorreo(correo) {
 // ese usuario, no crea otra -- así no se acumulan copias cada vez que se vuelve a detectar
 // lo mismo, hasta que la persona la marque como leída. Devuelve true si creó una alerta
 // nueva, false si ya existía una pendiente (o si falló).
-export function crearAlerta({ usuarioId, tipo, titulo, mensaje, referencia }) {
+export function crearAlerta({ usuarioId, tipo, titulo, mensaje, referencia, moduloSugerido }) {
   try {
     const yaExiste = authDb
       .prepare(`SELECT id FROM alertas WHERE usuario_id = ? AND tipo = ? AND referencia = ? AND leida = 0`)
@@ -242,8 +261,14 @@ export function crearAlerta({ usuarioId, tipo, titulo, mensaje, referencia }) {
     if (yaExiste) return false;
 
     authDb
-      .prepare(`INSERT INTO alertas (usuario_id, tipo, titulo, mensaje, referencia) VALUES (?, ?, ?, ?, ?)`)
-      .run(usuarioId, tipo, titulo, mensaje, referencia || null);
+      .prepare(`
+        INSERT INTO alertas (usuario_id, tipo, titulo, mensaje, referencia, modulo_area_key, modulo_key, modulo_label)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        usuarioId, tipo, titulo, mensaje, referencia || null,
+        moduloSugerido?.areaKey || null, moduloSugerido?.moduloKey || null, moduloSugerido?.moduloLabel || null
+      );
     return true;
   } catch (error) {
     console.error("Error al crear alerta:", error);

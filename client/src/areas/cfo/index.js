@@ -15,6 +15,10 @@ import CrearEspecieFiscal, { meta as crearEspecieFiscalMeta } from "./CrearEspec
 import CajaChica, { meta as cajaChicaMeta } from "./CajaChica.jsx";
 import IndicadorImpuestoSalesOrder, { meta as indicadorImpuestoMeta } from "./IndicadorImpuestoSalesOrder.jsx";
 import MaterialesNegociacion, { meta as materialesNegociacionMeta } from "./MaterialesNegociacion.jsx";
+import CambioCanalSalesOrder, { meta as cambioCanalMeta } from "./CambioCanalSalesOrder.jsx";
+import ReclasificarDocumento, { meta as reclasificarDocumentoMeta } from "./ReclasificarDocumento.jsx";
+import EliminarGestionReferencia, { meta as eliminarGestionReferenciaMeta } from "./EliminarGestionReferencia.jsx";
+import CrearPersonaColaborador, { meta as crearPersonaColaboradorMeta } from "./CrearPersonaColaborador.jsx";
 
 export const label = "CFO / Finanzas";
 export const icon = "📊";
@@ -37,6 +41,10 @@ export const modules = {
   cajaChica: { ...cajaChicaMeta, Component: CajaChica },
   indicadorImpuesto: { ...indicadorImpuestoMeta, Component: IndicadorImpuestoSalesOrder },
   materialesNegociacion: { ...materialesNegociacionMeta, Component: MaterialesNegociacion },
+  cambioCanal: { ...cambioCanalMeta, Component: CambioCanalSalesOrder },
+  reclasificarDocumento: { ...reclasificarDocumentoMeta, Component: ReclasificarDocumento },
+  eliminarGestionReferencia: { ...eliminarGestionReferenciaMeta, Component: EliminarGestionReferencia },
+  crearPersonaColaborador: { ...crearPersonaColaboradorMeta, Component: CrearPersonaColaborador },
 };
 
 // Agrupa los módulos de CFO en el sidebar para que no se vean como una lista plana larga.
@@ -45,8 +53,8 @@ export const modules = {
 export const groups = [
   { label: "Gestión", modules: ["negociaciones", "cambio", "salesorder"] },
   { label: "Crear Documentos", modules: ["docProvisionalNic", "cuadrilla", "crearDocumentosPostFacturacion", "crearEspecieFiscal"] },
-  { label: "Modificar Documentos", modules: ["habDoc", "redondeo", "eliminarModificarLineaMaterial", "indicadorImpuesto"] },
-  { label: "Eliminación / Anulación", modules: ["contrarecibo", "elimDoc", "anulacionFacturas"] },
-  { label: "Catálogos", modules: ["crearProveedorCliente"] },
+  { label: "Modificar Documentos", modules: ["habDoc", "redondeo", "eliminarModificarLineaMaterial", "indicadorImpuesto", "cambioCanal", "reclasificarDocumento"] },
+  { label: "Eliminación / Anulación", modules: ["contrarecibo", "elimDoc", "anulacionFacturas", "eliminarGestionReferencia"] },
+  { label: "Catálogos", modules: ["crearProveedorCliente", "crearPersonaColaborador"] },
   { label: "Administración", modules: ["cajaChica", "materialesNegociacion"] },
 ];

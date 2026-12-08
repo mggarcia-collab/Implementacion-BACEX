@@ -36,6 +36,13 @@ export const ADUANAS_CANONICAS = {
     lasChinamas: { label: "Las Chinamas", keywords: ["CHINAMAS"] },
     melchorDeMencos: { label: "Melchor de Mencos", keywords: ["MELCHOR DE MENCOS"] },
     sanBartolo: { label: "San Bartolo", keywords: ["SAN BARTOLO"] },
+    // No son Aduanas reales, sino clientes con despacho propio -- se agregan igual al catálogo
+    // porque algunos usuarios deben restringirse a ver solo las Hojas de Ruta de ese cliente
+    // (confirmado en HojaDeRuta.AduanaDescripcion: "DINANT EXPORTS" y "ZOLI MAGNO CARTONES Y
+    // EMPAQUES S. DE R.L"; existe también "ZOLI ALCONEX", que es un cliente distinto, por eso
+    // la palabra clave es "ZOLI MAGNO" y no solo "ZOLI").
+    dinantExports: { label: "Dinant Exports", keywords: ["DINANT EXPORTS"] },
+    zoliMagno: { label: "Zoli Magno", keywords: ["ZOLI MAGNO"] },
 };
 
 function normalizar(texto) {
@@ -47,9 +54,9 @@ function normalizar(texto) {
 }
 
 // Devuelve la clave canónica (ej. "laMesa") que corresponde a un AduanaDescripcion real de
-// Hoja de Ruta, o null si no coincide con ninguna Aduana conocida (ej. almacenes fiscales,
-// aeropuertos o clientes con despacho propio como "ZOLI MAGNO..." -- esos no son ninguna de
-// las Aduanas de este catálogo, así que un usuario restringido no los verá, que es lo correcto).
+// Hoja de Ruta, o null si no coincide con ninguna Aduana ni cliente conocido del catálogo (ej.
+// almacenes fiscales, aeropuertos u otros clientes con despacho propio no agregados todavía --
+// esos un usuario restringido no los verá, que es lo correcto).
 export function aduanaCanonicaDeTexto(aduanaDescripcion) {
     const normalizado = normalizar(aduanaDescripcion);
     if (!normalizado) return null;

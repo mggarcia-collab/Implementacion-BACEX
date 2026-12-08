@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { resolverUsuarioIdPorCorreo, crearAlerta } from "../database/authDb.js";
+import { detectarModuloSugerido } from "../incidenteModulos.js";
 
 const app = Router();
 
@@ -27,12 +28,18 @@ app.post("/webhooks/nuevoTicket", (req, res) => {
         return res.status(404).json({ Message: `No hay un usuario de BAC-EX con el correo ${para}.` });
     }
 
+    // Detecta el tipo de incidente dentro del asunto del correo (ver server/incidenteModulos.js)
+    // para sugerir de una vez el módulo de BAC-EX con el que se responde, sin que el usuario
+    // tenga que abrir la guía manual de Incidentes.
+    const moduloSugerido = detectarModuloSugerido(asunto);
+
     crearAlerta({
         usuarioId,
         tipo: "ticket_nuevo",
         titulo: "🎫 Nuevo ticket de Incidentes",
         mensaje: asunto ? String(asunto).trim() : "Se generó un nuevo ticket en Incidentes de Sistemas.",
         referencia: referencia ? String(referencia).trim() : (asunto ? String(asunto).trim() : null),
+        moduloSugerido,
     });
 
     res.json({ Message: "ok" });

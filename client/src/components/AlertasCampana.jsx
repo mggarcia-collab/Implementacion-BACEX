@@ -19,7 +19,7 @@ function formatearFecha(sqliteDateUtc) {
 // que se abre, por si cambió algo desde el último vistazo. Tiene dos pestañas: "Pendientes"
 // (lo que ve de entrada) e "Historial" (las que ya marcó leídas, cargadas solo al cambiar
 // a esa pestaña para no pedirlas de más).
-export default function AlertasCampana() {
+export default function AlertasCampana({ onNavigate }) {
   const [alertas, setAlertas] = useState([]);
   const [historial, setHistorial] = useState([]);
   const [cargandoHistorial, setCargandoHistorial] = useState(false);
@@ -164,6 +164,17 @@ export default function AlertasCampana() {
                   <div style={{ fontSize: "11px", color: tab === "pendientes" ? "#a16207" : "#8a94a6", marginTop: "4px" }}>
                     {tab === "pendientes" ? formatearFecha(a.fecha) : `Leída el ${formatearFecha(a.leidaFecha)}`}
                   </div>
+                  {a.moduloKey && (
+                    <div
+                      onClick={() => {
+                        onNavigate?.(a.moduloAreaKey, a.moduloKey);
+                        setAbierto(false);
+                      }}
+                      style={{ fontSize: "12px", fontWeight: "700", color: "#1f3651", marginTop: "5px", cursor: "pointer" }}
+                    >
+                      ➜ Ir a: {a.moduloLabel}
+                    </div>
+                  )}
                   {tab === "pendientes" && (
                     <button
                       type="button"

@@ -90,7 +90,10 @@ app.get("/alertas", requireAuth, (req, res) => {
         titulo: f.titulo,
         mensaje: f.mensaje,
         referencia: f.referencia,
-        fecha: f.created_date
+        fecha: f.created_date,
+        moduloAreaKey: f.modulo_area_key,
+        moduloKey: f.modulo_key,
+        moduloLabel: f.modulo_label
     })));
 });
 
@@ -110,7 +113,10 @@ app.get("/alertas/historial", requireAuth, (req, res) => {
         mensaje: f.mensaje,
         referencia: f.referencia,
         fecha: f.created_date,
-        leidaFecha: f.leida_date
+        leidaFecha: f.leida_date,
+        moduloAreaKey: f.modulo_area_key,
+        moduloKey: f.modulo_key,
+        moduloLabel: f.modulo_label
     })));
 });
 

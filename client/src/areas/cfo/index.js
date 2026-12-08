@@ -1,4 +1,3 @@
-import Negociaciones, { meta as negociacionesMeta } from "./Negociaciones.jsx";
 import CambioComponente, { meta as cambioMeta } from "./CambioComponente.jsx";
 import SalesOrder, { meta as salesorderMeta } from "./SalesOrder.jsx";
 import HabilitarDocumento, { meta as habDocMeta } from "./HabilitarDocumento.jsx";
@@ -20,7 +19,6 @@ export const label = "CFO / Finanzas";
 export const icon = "📊";
 
 export const modules = {
-  negociaciones: { ...negociacionesMeta, Component: Negociaciones },
   cambio: { ...cambioMeta, Component: CambioComponente },
   salesorder: { ...salesorderMeta, Component: SalesOrder },
   habDoc: { ...habDocMeta, Component: HabilitarDocumento },
@@ -43,7 +41,7 @@ export const modules = {
 // "Documentos" se separó en Crear vs Modificar (eran 6 módulos juntos) y Línea Material se
 // movió de Eliminación a Modificar Documentos, ya que ese módulo agrega y edita, no solo elimina.
 export const groups = [
-  { label: "Gestión", modules: ["negociaciones", "cambio", "salesorder"] },
+  { label: "Gestión", modules: ["cambio", "salesorder"] },
   { label: "Crear Documentos", modules: ["docProvisionalNic", "cuadrilla", "crearDocumentosPostFacturacion", "crearEspecieFiscal"] },
   { label: "Modificar Documentos", modules: ["habDoc", "redondeo", "eliminarModificarLineaMaterial", "indicadorImpuesto"] },
   { label: "Eliminación / Anulación", modules: ["contrarecibo", "elimDoc", "anulacionFacturas"] },

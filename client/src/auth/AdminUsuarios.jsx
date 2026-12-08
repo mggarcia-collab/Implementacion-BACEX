@@ -353,7 +353,14 @@ export default function AdminUsuarios() {
         </button>
       </form>
 
-      <h3 style={{ fontSize: "16px", marginBottom: "12px", color: "#1a1f36" }}>Usuarios existentes</h3>
+      <h3 style={{ fontSize: "16px", marginBottom: "12px", color: "#1a1f36" }}>
+        Usuarios existentes
+        {!loading && (
+          <span style={{ fontSize: "13px", fontWeight: "400", color: "#697386", marginLeft: "8px" }}>
+            ({usuarios.length} en total)
+          </span>
+        )}
+      </h3>
       {loading ? (
         <p style={{ color: "#697386", fontSize: "14px" }}>Cargando...</p>
       ) : usuarios.length === 0 ? (

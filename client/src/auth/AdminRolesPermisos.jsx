@@ -133,6 +133,9 @@ export default function AdminRolesPermisos() {
       <div style={{ borderBottom: "1px solid #eaeaea", paddingBottom: "15px", marginBottom: "25px" }}>
         <div className="form-title" style={{ fontSize: "22px", fontWeight: "700", color: "#1a1f36" }}>Módulos y Aduanas</div>
         <div className="form-sub" style={{ color: "#697386", marginTop: "4px" }}>Define a qué módulos y Aduanas tiene acceso cada usuario</div>
+        {!loading && (
+          <div style={{ color: "#697386", marginTop: "4px", fontSize: "13px" }}>{usuarios.length} usuarios en total</div>
+        )}
       </div>
 
       {loading ? (

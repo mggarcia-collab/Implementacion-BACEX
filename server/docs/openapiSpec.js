@@ -12,7 +12,7 @@ export const openapiSpec = {
         version: "1.0.0"
     },
     servers: [
-        { url: "https://vestamantenimientosbacex-b3ggdbcfaxeucfbc.centralus-01.azurewebsites.net", description: "Producción" }
+        { url: "https://vestamantenimientosbacex.vesta-accelerate.com", description: "Producción" }
     ],
     tags: [
         { name: "Bitacora", description: "Registro de actividad (auditoría) de IMS" }

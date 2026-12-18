@@ -1614,4 +1614,221 @@ app.post('/criterioAnalistaCertificadoCrear', requirePermission(AREA_ANALISTACER
     }
 });
 
+const AREA_CAMBIARRTN = 'hojaDeRuta';
+const MODULO_CAMBIARRTN = 'cambiarRtn';
+
+app.post('/cambiarRtnBuscarHojaRuta', requirePermission(AREA_CAMBIARRTN, MODULO_CAMBIARRTN), async (req, res) => {
+    try {
+        const numeroHojaRuta = String(req.body?.numeroHojaRuta || "").trim();
+        if (!numeroHojaRuta) {
+            return res.status(400).json({ Message: "Ingrese el número de Hoja de Ruta." });
+        }
+
+        const pool = await conexion(BasesDeDatos.HojaDeRuta);
+        const resultado = await pool.request()
+            .input('numeroHojaRuta', sql.VarChar, numeroHojaRuta)
+            .query(`
+                SELECT TOP 1 NumeroHojaRuta, Rtn, NumeroGestion
+                FROM HojaRuta
+                WHERE IsSoftDeleted = 0 AND NumeroHojaRuta = @numeroHojaRuta
+            `);
+        const hojaRuta = resultado.recordset[0];
+        if (!hojaRuta) {
+            return res.status(404).json({ Message: "No se encontró esa Hoja de Ruta." });
+        }
+        return res.json(hojaRuta);
+    } catch (error) {
+        console.error("Error en cambiarRtnBuscarHojaRuta:", error);
+        return res.status(500).json({ Message: "Error al buscar la Hoja de Ruta", Error: error.message });
+    }
+});
+
+app.post('/cambiarRtnActualizar', requirePermission(AREA_CAMBIARRTN, MODULO_CAMBIARRTN), async (req, res) => {
+    try {
+        const { numeroHojaRuta, rtn, rtnAnterior } = req.body || {};
+
+        if (!numeroHojaRuta) {
+            return res.status(400).json({ Message: "Debe indicar el número de Hoja de Ruta." });
+        }
+        if (!String(rtn || "").trim()) {
+            return res.status(400).json({ Message: "Debe indicar el nuevo RTN." });
+        }
+
+        const resp = await fetch("https://hojaderutaanexoapi.vesta-accelerate.com/api/HojaRutaService/UpdateRTNHojaRuta", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                NumeroHojaRuta: numeroHojaRuta,
+                Rtn: rtn.trim(),
+            })
+        });
+
+        const resultadoExterno = await extraerMensajeErrorHojaRutaApi(resp);
+        if (resultadoExterno.fallo) {
+            console.error(`HojaRutaService/UpdateRTNHojaRuta → HTTP ${resp.status} para ${numeroHojaRuta}:`, resultadoExterno.crudo);
+            return res.status(400).json({ Message: resultadoExterno.mensaje });
+        }
+
+        registrarActividad({
+            usuarioId: req.user.id,
+            usuarioNombre: req.user.nombreCompleto,
+            areaKey: AREA_CAMBIARRTN,
+            areaLabel: "Hoja de Ruta",
+            moduloKey: MODULO_CAMBIARRTN,
+            moduloLabel: "Cambiar RTN",
+            accion: "Cambió el RTN de la Hoja de Ruta",
+            referencia: numeroHojaRuta,
+            antes: { Rtn: rtnAnterior ?? null },
+            despues: { Rtn: rtn.trim() },
+        });
+
+        return res.json({ Message: "✓ RTN actualizado con éxito." });
+
+    } catch (error) {
+        console.error("Error en cambiarRtnActualizar:", error);
+        return res.status(500).json({ Message: "Error interno del servidor", Error: error.message });
+    }
+});
+
+// ---------------------------------------------------------------------------
+// Crear Pagarés Globales -- POST /api/PagareRit/Create. Probado en vivo: ClienteId,
+// Aduana y RegimenCodigo son requeridos (swagger los marcaba mal como opcionales/el
+// primero sin "nullable" pero no validaba vacío hasta probarlo); RegimenId no lanzó
+// error con un GUID en ceros, pero se exige igual en el formulario porque es la llave
+// real del Régimen. La tabla PagareRit NO tiene llaves foráneas (confirmado contra el
+// esquema real), así que un ClienteId/RegimenId inexistente se guarda igual -- por eso
+// aquí Cliente y Régimen se resuelven con los mismos catálogos/buscadores ya usados en
+// otros módulos, para minimizar el riesgo de guardar IDs que no existen de verdad.
+// Aduana no tiene Id en el Command (es un campo de texto suelto), pero se busca con el
+// mismo buscador/catálogo de Aduana (QUERY_BUSCAR_ADUANA) que Crear Solicitud de Permiso
+// y Crear Criterio DTI -- al seleccionar se usa solo la Descripción, descartando el Id.
+// ---------------------------------------------------------------------------
+const AREA_PAGARESGLOBALES = 'hojaDeRuta';
+const MODULO_PAGARESGLOBALES = 'crearPagaresGlobales';
+
+app.post('/crearPagaresGlobalesInit', requirePermission(AREA_PAGARESGLOBALES, MODULO_PAGARESGLOBALES), async (req, res) => {
+    try {
+        const pool = await conexion(BasesDeDatos.HojaDeRuta);
+        const regimenes = await pool.request().query(`
+            SELECT Id, Codigo, Descripcion, PaisDescripcion FROM Regimen WHERE IsSoftDeleted = 0 ORDER BY Codigo
+        `);
+        return res.json({ regimenes: regimenes.recordset });
+    } catch (error) {
+        console.error("Error en crearPagaresGlobalesInit:", error);
+        return res.status(500).json({ Message: "Error al cargar los catálogos", Error: error.message });
+    }
+});
+
+app.post('/crearPagaresGlobalesBuscarAduana', requirePermission(AREA_PAGARESGLOBALES, MODULO_PAGARESGLOBALES), async (req, res) => {
+    try {
+        const query = String(req.body?.query || "").trim();
+        if (query.length < 2) return res.json([]);
+
+        const pool = await conexion(BasesDeDatos.HojaDeRuta);
+        const resultado = await pool.request()
+            .input('query', sql.VarChar, `%${query}%`)
+            .query(QUERY_BUSCAR_ADUANA);
+        return res.json(resultado.recordset);
+    } catch (error) {
+        console.error("Error en crearPagaresGlobalesBuscarAduana:", error);
+        return res.status(500).json({ Message: "Error al buscar la Aduana", Error: error.message });
+    }
+});
+
+app.post('/crearPagaresGlobalesBuscarCliente', requirePermission(AREA_PAGARESGLOBALES, MODULO_PAGARESGLOBALES), async (req, res) => {
+    try {
+        const query = String(req.body?.query || "").trim();
+        if (query.length < 2) return res.json([]);
+
+        const pool = await conexion(BasesDeDatos.Personas);
+        const resultado = await pool.request()
+            .input('query', sql.VarChar, `%${query}%`)
+            .query(`
+                SELECT TOP 15 Id, Nombre, RazonSocial, PaisDescripcion
+                FROM Persona
+                WHERE IsSoftDeleted = 0 AND Discriminator = 'PersonaJuridicaCliente' AND Nombre LIKE @query
+                ORDER BY Nombre
+            `);
+        return res.json(resultado.recordset);
+    } catch (error) {
+        console.error("Error en crearPagaresGlobalesBuscarCliente:", error);
+        return res.status(500).json({ Message: "Error al buscar el Cliente", Error: error.message });
+    }
+});
+
+app.post('/crearPagaresGlobalesCrear', requirePermission(AREA_PAGARESGLOBALES, MODULO_PAGARESGLOBALES), async (req, res) => {
+    try {
+        const {
+            clienteId, clienteDescripcion, regimenId, regimenCodigo,
+            aduanaId, aduanaDescripcion, valorPagare, fechaPagare, fechaVigencia, moneda,
+            numeroAutentica, numeroRemision, observacion,
+        } = req.body || {};
+
+        if (!clienteId) {
+            return res.status(400).json({ Message: "Debe seleccionar el Cliente." });
+        }
+        if (!regimenId) {
+            return res.status(400).json({ Message: "Debe seleccionar el Régimen." });
+        }
+        if (!String(aduanaDescripcion || "").trim()) {
+            return res.status(400).json({ Message: "Debe seleccionar la Aduana." });
+        }
+        if (!fechaPagare) {
+            return res.status(400).json({ Message: "Debe indicar la Fecha del Pagaré." });
+        }
+        if (!fechaVigencia) {
+            return res.status(400).json({ Message: "Debe indicar la Fecha de Vigencia." });
+        }
+
+        const resp = await fetch("https://hojaderutaapi.vesta-accelerate.com/api/PagareRit/Create", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                ClienteId: clienteId,
+                Aduana: aduanaDescripcion.trim(),
+                RegimenId: regimenId,
+                RegimenCodigo: regimenCodigo || null,
+                ValorPagare: Number(valorPagare) || 0,
+                FechaPagare: fechaPagare,
+                FechaVigencia: fechaVigencia,
+                Moneda: moneda || null,
+                NumeroAutentica: numeroAutentica || null,
+                NumeroRemision: numeroRemision || null,
+                Observacion: observacion || null,
+            })
+        });
+
+        const resultadoExterno = await extraerMensajeErrorHojaRutaApi(resp);
+        if (resultadoExterno.fallo) {
+            console.error(`PagareRit/Create → HTTP ${resp.status} para Cliente ${clienteId}:`, resultadoExterno.crudo);
+            return res.status(400).json({ Message: resultadoExterno.mensaje });
+        }
+
+        const data = resultadoExterno.cuerpo;
+
+        registrarActividad({
+            usuarioId: req.user.id,
+            usuarioNombre: req.user.nombreCompleto,
+            areaKey: AREA_PAGARESGLOBALES,
+            areaLabel: "Hoja de Ruta",
+            moduloKey: MODULO_PAGARESGLOBALES,
+            moduloLabel: "Crear Pagarés Globales",
+            accion: "Creó un Pagaré Global",
+            referencia: clienteDescripcion || clienteId,
+            despues: {
+                ClienteId: clienteId, ClienteDescripcion: clienteDescripcion,
+                RegimenId: regimenId, RegimenCodigo: regimenCodigo,
+                AduanaId: aduanaId, AduanaDescripcion: aduanaDescripcion, ValorPagare: valorPagare, FechaPagare: fechaPagare, FechaVigencia: fechaVigencia,
+                Moneda: moneda, NumeroAutentica: numeroAutentica, NumeroRemision: numeroRemision, Observacion: observacion,
+            },
+        });
+
+        return res.json({ Message: "✓ Pagaré Global creado con éxito.", Data: data });
+
+    } catch (error) {
+        console.error("Error en crearPagaresGlobalesCrear:", error);
+        return res.status(500).json({ Message: "Error interno del servidor", Error: error.message });
+    }
+});
+
 export default app;

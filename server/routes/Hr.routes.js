@@ -933,4 +933,685 @@ app.post('/crearCriterioUadCrear', requirePermission(AREA_CRITERIOUAD, MODULO_CR
     }
 });
 
+// ---------------------------------------------------------------------------
+// Crear CheckList Sugerido -- POST /api/CheckListSugerido/Create (confirmado contra
+// su swagger: ClienteId y RegimenId son GUID requeridos, el resto de campos del
+// encabezado es opcional; CheckListSugeridoDetalles es opcional según el swagger,
+// pero se exige al menos un documento aquí porque un CheckList sin documentos no
+// tiene razón de ser -- es el contenido completo del módulo). Regimen (119 filas)
+// se carga entero en el Init como catálogo local, igual que TipoDocumentosGeneracion;
+// TipoDocumento (616 filas) usa buscador con debounce como Gestor/Cliente.
+// ---------------------------------------------------------------------------
+const AREA_CHECKLIST = 'hojaDeRuta';
+const MODULO_CHECKLIST = 'crearCheckListSugerido';
+
+app.post('/crearCheckListSugeridoInit', requirePermission(AREA_CHECKLIST, MODULO_CHECKLIST), async (req, res) => {
+    try {
+        const pool = await conexion(BasesDeDatos.HojaDeRuta);
+        const regimenes = await pool.request().query(`
+            SELECT Id, Codigo, Descripcion, PaisDescripcion FROM Regimen WHERE IsSoftDeleted = 0 ORDER BY Codigo
+        `);
+        // Se trae el catálogo completo (616 filas) para que la persona pueda ver/elegir por nombre
+        // en vez de tener que saber de antemano cómo se llama el Tipo de Documento que busca.
+        const tiposDocumento = await pool.request().query(`
+            SELECT Id, Descripcion FROM TipoDocumento WHERE IsSoftDeleted = 0 ORDER BY Descripcion
+        `);
+        return res.json({ regimenes: regimenes.recordset, tiposDocumento: tiposDocumento.recordset });
+    } catch (error) {
+        console.error("Error en crearCheckListSugeridoInit:", error);
+        return res.status(500).json({ Message: "Error al cargar los catálogos", Error: error.message });
+    }
+});
+
+app.post('/crearCheckListSugeridoBuscarCliente', requirePermission(AREA_CHECKLIST, MODULO_CHECKLIST), async (req, res) => {
+    try {
+        const query = String(req.body?.query || "").trim();
+        if (query.length < 2) return res.json([]);
+
+        const pool = await conexion(BasesDeDatos.Personas);
+        const resultado = await pool.request()
+            .input('query', sql.VarChar, `%${query}%`)
+            .query(`
+                SELECT TOP 15 Id, Nombre, RazonSocial, PaisDescripcion
+                FROM Persona
+                WHERE IsSoftDeleted = 0 AND Discriminator = 'PersonaJuridicaCliente' AND Nombre LIKE @query
+                ORDER BY Nombre
+            `);
+        return res.json(resultado.recordset);
+    } catch (error) {
+        console.error("Error en crearCheckListSugeridoBuscarCliente:", error);
+        return res.status(500).json({ Message: "Error al buscar el Cliente", Error: error.message });
+    }
+});
+
+app.post('/crearCheckListSugeridoCrear', requirePermission(AREA_CHECKLIST, MODULO_CHECKLIST), async (req, res) => {
+    try {
+        const { clienteId, clienteDescripcion, regimenId, regimenCodigo, detalles } = req.body || {};
+
+        if (!clienteId) {
+            return res.status(400).json({ Message: "Debe seleccionar el Cliente." });
+        }
+        if (!regimenId) {
+            return res.status(400).json({ Message: "Debe seleccionar el Régimen." });
+        }
+        if (!Array.isArray(detalles) || detalles.length === 0) {
+            return res.status(400).json({ Message: "Debe agregar al menos un Tipo de Documento al CheckList." });
+        }
+
+        const resp = await fetch("https://hojaderutaapi.vesta-accelerate.com/api/CheckListSugerido/Create", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                ClienteId: clienteId,
+                ClienteDescripcion: clienteDescripcion || null,
+                RegimenId: regimenId,
+                RegimenCodigo: regimenCodigo || null,
+                CheckListSugeridoDetalles: detalles.map((d) => ({
+                    TipoDocumentoId: d.tipoDocumentoId,
+                    TipoDocumentoDescripcion: d.tipoDocumentoDescripcion || null,
+                })),
+            })
+        });
+
+        const resultadoExterno = await extraerMensajeErrorHojaRutaApi(resp);
+        if (resultadoExterno.fallo) {
+            console.error(`CheckListSugerido/Create → HTTP ${resp.status} para Cliente ${clienteId}:`, resultadoExterno.crudo);
+            return res.status(400).json({ Message: resultadoExterno.mensaje });
+        }
+
+        const data = resultadoExterno.cuerpo;
+
+        registrarActividad({
+            usuarioId: req.user.id,
+            usuarioNombre: req.user.nombreCompleto,
+            areaKey: AREA_CHECKLIST,
+            areaLabel: "Hoja de Ruta",
+            moduloKey: MODULO_CHECKLIST,
+            moduloLabel: "Crear CheckList Sugerido",
+            accion: "Creó un CheckList Sugerido",
+            referencia: clienteDescripcion || clienteId,
+            despues: {
+                ClienteId: clienteId, ClienteDescripcion: clienteDescripcion,
+                RegimenId: regimenId, RegimenCodigo: regimenCodigo,
+                CheckListSugeridoDetalles: detalles,
+            },
+        });
+
+        return res.json({ Message: "✓ CheckList Sugerido creado con éxito.", Data: data });
+
+    } catch (error) {
+        console.error("Error en crearCheckListSugeridoCrear:", error);
+        return res.status(500).json({ Message: "Error interno del servidor", Error: error.message });
+    }
+});
+
+// ---------------------------------------------------------------------------
+// Crear Criterio Otro Gestor -- POST /api/CriterioOtroGestor/Create. El swagger
+// marca GestorMerciologicoId, GestorAforosId y GestorAforosRespaldoId como
+// opcionales, pero se probó en vivo contra la API real con GUIDs inexistentes y
+// el propio servicio exige GestorMerciologicoId y GestorAforosId ("must not be
+// empty"); sólo GestorAforosRespaldoId resultó realmente opcional (la petición
+// avanzó hasta el guardado en base de datos, donde falló por FK inexistente,
+// como se esperaba con GUIDs de prueba). Ruta y Sitio no tienen catálogo propio
+// en la base HojaDeRuta: por indicación del usuario se buscan en la base
+// AnalisisDeRed, donde sí existen como catálogos reales:
+//   - Ruta: tabla Ruta (9085 filas -- Id, NombreRuta, CodigoRuta, ClienteNombre).
+//     Se cruzó contra los 1020 RutaId distintos usados históricamente en
+//     CriterioOtroGestor: 1016 (99.6%) existen en esta tabla, confirmando que
+//     es la fuente correcta.
+//   - Sitio: tabla Contenedor con Discriminator = 'Sitio' (3467 filas -- Id,
+//     Nombre, SitioCodigo, PaisNombre, ClienteNombre); Contenedor es una tabla
+//     con herencia de varios tipos (Gestion, Segmento, UnidadMotriz, etc.), de
+//     ahí el filtro por Discriminator. El cruce contra los 105 SitioId usados
+//     históricamente en CriterioOtroGestor sólo coincidió en 14 (13%) -- bajo,
+//     pero el usuario confirmó que esta es la base correcta para buscarlos, así
+//     que el resto del histórico se interpreta como captura inconsistente en el
+//     pasado, no como que la fuente esté mal.
+// Ambos catálogos son demasiado grandes para cargarlos enteros (a diferencia de
+// Regimen en Crear CheckList Sugerido), así que usan buscador con debounce
+// igual que Cliente/Gestor. GestorMerciologicoId se filtra a Discriminator
+// 'GestorMerciologico'; tanto GestorAforosId como su respaldo se filtran a
+// Discriminator 'GestorAforos' (mismo patrón que GestorDocumentos/
+// GestorDocumentosRespaldoId en Crear Criterio UAD).
+// ---------------------------------------------------------------------------
+const AREA_CRITERIOOTROGESTOR = 'hojaDeRuta';
+const MODULO_CRITERIOOTROGESTOR = 'crearCriterioOtroGestor';
+
+app.post('/crearCriterioOtroGestorBuscarRuta', requirePermission(AREA_CRITERIOOTROGESTOR, MODULO_CRITERIOOTROGESTOR), async (req, res) => {
+    try {
+        const query = String(req.body?.query || "").trim();
+        if (query.length < 2) return res.json([]);
+
+        const pool = await conexion(BasesDeDatos.AnalisisDeRed);
+        const resultado = await pool.request()
+            .input('query', sql.VarChar, `%${query}%`)
+            .query(`
+                SELECT TOP 15 Id, NombreRuta, CodigoRuta, ClienteNombre
+                FROM Ruta
+                WHERE IsSoftDeleted = 0 AND (NombreRuta LIKE @query OR CodigoRuta LIKE @query)
+                ORDER BY NombreRuta
+            `);
+        return res.json(resultado.recordset);
+    } catch (error) {
+        console.error("Error en crearCriterioOtroGestorBuscarRuta:", error);
+        return res.status(500).json({ Message: "Error al buscar la Ruta", Error: error.message });
+    }
+});
+
+app.post('/crearCriterioOtroGestorBuscarSitio', requirePermission(AREA_CRITERIOOTROGESTOR, MODULO_CRITERIOOTROGESTOR), async (req, res) => {
+    try {
+        const query = String(req.body?.query || "").trim();
+        if (query.length < 2) return res.json([]);
+
+        const pool = await conexion(BasesDeDatos.AnalisisDeRed);
+        const resultado = await pool.request()
+            .input('query', sql.VarChar, `%${query}%`)
+            .query(`
+                SELECT TOP 15 Id, Nombre, SitioCodigo, PaisNombre, ClienteNombre
+                FROM Contenedor
+                WHERE IsSoftDeleted = 0 AND Discriminator = 'Sitio' AND Nombre LIKE @query
+                ORDER BY Nombre
+            `);
+        return res.json(resultado.recordset);
+    } catch (error) {
+        console.error("Error en crearCriterioOtroGestorBuscarSitio:", error);
+        return res.status(500).json({ Message: "Error al buscar el Sitio", Error: error.message });
+    }
+});
+
+app.post('/crearCriterioOtroGestorBuscarGestorMerciologico', requirePermission(AREA_CRITERIOOTROGESTOR, MODULO_CRITERIOOTROGESTOR), async (req, res) => {
+    try {
+        const query = String(req.body?.query || "").trim();
+        if (query.length < 2) return res.json([]);
+
+        const pool = await conexion(BasesDeDatos.HojaDeRuta);
+        const resultado = await pool.request()
+            .input('query', sql.VarChar, `%${query}%`)
+            .query(`
+                SELECT TOP 15 Id, Nombre, SitioVestaNombre
+                FROM Gestor
+                WHERE IsSoftDeleted = 0 AND Discriminator = 'GestorMerciologico' AND Nombre LIKE @query
+                ORDER BY Nombre
+            `);
+        return res.json(resultado.recordset);
+    } catch (error) {
+        console.error("Error en crearCriterioOtroGestorBuscarGestorMerciologico:", error);
+        return res.status(500).json({ Message: "Error al buscar el Gestor Merciológico", Error: error.message });
+    }
+});
+
+app.post('/crearCriterioOtroGestorBuscarGestorAforos', requirePermission(AREA_CRITERIOOTROGESTOR, MODULO_CRITERIOOTROGESTOR), async (req, res) => {
+    try {
+        const query = String(req.body?.query || "").trim();
+        if (query.length < 2) return res.json([]);
+
+        const pool = await conexion(BasesDeDatos.HojaDeRuta);
+        const resultado = await pool.request()
+            .input('query', sql.VarChar, `%${query}%`)
+            .query(`
+                SELECT TOP 15 Id, Nombre, SitioVestaNombre
+                FROM Gestor
+                WHERE IsSoftDeleted = 0 AND Discriminator = 'GestorAforos' AND Nombre LIKE @query
+                ORDER BY Nombre
+            `);
+        return res.json(resultado.recordset);
+    } catch (error) {
+        console.error("Error en crearCriterioOtroGestorBuscarGestorAforos:", error);
+        return res.status(500).json({ Message: "Error al buscar el Gestor de Aforos", Error: error.message });
+    }
+});
+
+app.post('/crearCriterioOtroGestorCrear', requirePermission(AREA_CRITERIOOTROGESTOR, MODULO_CRITERIOOTROGESTOR), async (req, res) => {
+    try {
+        const {
+            rutaId, rutaDescripcion, sitioId, sitioDescripcion,
+            gestorMerciologicoId, gestorMerciologicoNombre,
+            gestorAforosId, gestorAforosNombre,
+            gestorAforosRespaldoId, gestorAforosRespaldoNombre,
+        } = req.body || {};
+
+        if (!rutaId) {
+            return res.status(400).json({ Message: "Debe seleccionar la Ruta." });
+        }
+        if (!sitioId) {
+            return res.status(400).json({ Message: "Debe seleccionar el Sitio." });
+        }
+        if (!gestorMerciologicoId) {
+            return res.status(400).json({ Message: "Debe seleccionar el Gestor Merciológico." });
+        }
+        if (!gestorAforosId) {
+            return res.status(400).json({ Message: "Debe seleccionar el Gestor de Aforos." });
+        }
+
+        const resp = await fetch("https://hojaderutaapi.vesta-accelerate.com/api/CriterioOtroGestor/Create", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                RutaId: rutaId,
+                SitioId: sitioId,
+                GestorMerciologicoId: gestorMerciologicoId || null,
+                GestorAforosId: gestorAforosId || null,
+                GestorAforosRespaldoId: gestorAforosRespaldoId || null,
+            })
+        });
+
+        const resultadoExterno = await extraerMensajeErrorHojaRutaApi(resp);
+        if (resultadoExterno.fallo) {
+            console.error(`CriterioOtroGestor/Create → HTTP ${resp.status} para Ruta ${rutaId}:`, resultadoExterno.crudo);
+            return res.status(400).json({ Message: resultadoExterno.mensaje });
+        }
+
+        const data = resultadoExterno.cuerpo;
+
+        registrarActividad({
+            usuarioId: req.user.id,
+            usuarioNombre: req.user.nombreCompleto,
+            areaKey: AREA_CRITERIOOTROGESTOR,
+            areaLabel: "Hoja de Ruta",
+            moduloKey: MODULO_CRITERIOOTROGESTOR,
+            moduloLabel: "Crear Criterio Otro Gestor",
+            accion: "Creó un Criterio Otro Gestor",
+            referencia: rutaDescripcion || rutaId,
+            despues: {
+                RutaId: rutaId, RutaDescripcion: rutaDescripcion,
+                SitioId: sitioId, SitioDescripcion: sitioDescripcion,
+                GestorMerciologicoId: gestorMerciologicoId, GestorMerciologicoNombre: gestorMerciologicoNombre,
+                GestorAforosId: gestorAforosId, GestorAforosNombre: gestorAforosNombre,
+                GestorAforosRespaldoId: gestorAforosRespaldoId, GestorAforosRespaldoNombre: gestorAforosRespaldoNombre,
+            },
+        });
+
+        return res.json({ Message: "✓ Criterio Otro Gestor creado con éxito.", Data: data });
+
+    } catch (error) {
+        console.error("Error en crearCriterioOtroGestorCrear:", error);
+        return res.status(500).json({ Message: "Error interno del servidor", Error: error.message });
+    }
+});
+
+// ---------------------------------------------------------------------------
+// Crear Criterio Otro Gestor Detalle -- agrega un SKU a un Criterio Otro Gestor
+// ya existente, vía POST /api/CriterioOtroGestor/CriterioOtroGestorDetalleCreate.
+// Se probó en vivo contra la API real (mismo criterio de hoy: no confiar en la
+// nulabilidad del swagger sin probar) con GUIDs vacíos/inexistentes:
+// CodigoSku, GestorMerciologicoId y GestorAforosId son requeridos ("must not be
+// empty"); sólo GestorAforosRespaldoId es opcional -- igual que en Crear
+// Criterio Otro Gestor. GestorMerciologicoId se filtra a Discriminator
+// 'GestorMerciologico' y GestorAforosId/su respaldo a 'GestorAforos', mismo
+// patrón que en ese módulo.
+// CriterioOtroGestorId no tiene un campo descriptivo propio (sólo RutaId y
+// SitioId), así que en vez de pedirlo directo se reutiliza la misma búsqueda de
+// Ruta y Sitio contra AnalisisDeRed del módulo Crear Criterio Otro Gestor, y
+// luego se busca en HojaDeRuta.CriterioOtroGestor el registro con ese RutaId +
+// SitioId (combinación confirmada única: 0 pares duplicados de 1064 registros
+// activos) para resolver el CriterioOtroGestorId real.
+// ---------------------------------------------------------------------------
+const AREA_CRITERIOOTROGESTORDETALLE = 'hojaDeRuta';
+const MODULO_CRITERIOOTROGESTORDETALLE = 'crearCriterioOtroGestorDetalle';
+
+app.post('/crearCriterioOtroGestorDetalleBuscarRuta', requirePermission(AREA_CRITERIOOTROGESTORDETALLE, MODULO_CRITERIOOTROGESTORDETALLE), async (req, res) => {
+    try {
+        const query = String(req.body?.query || "").trim();
+        if (query.length < 2) return res.json([]);
+
+        const pool = await conexion(BasesDeDatos.AnalisisDeRed);
+        const resultado = await pool.request()
+            .input('query', sql.VarChar, `%${query}%`)
+            .query(`
+                SELECT TOP 15 Id, NombreRuta, CodigoRuta, ClienteNombre
+                FROM Ruta
+                WHERE IsSoftDeleted = 0 AND (NombreRuta LIKE @query OR CodigoRuta LIKE @query)
+                ORDER BY NombreRuta
+            `);
+        return res.json(resultado.recordset);
+    } catch (error) {
+        console.error("Error en crearCriterioOtroGestorDetalleBuscarRuta:", error);
+        return res.status(500).json({ Message: "Error al buscar la Ruta", Error: error.message });
+    }
+});
+
+app.post('/crearCriterioOtroGestorDetalleBuscarSitio', requirePermission(AREA_CRITERIOOTROGESTORDETALLE, MODULO_CRITERIOOTROGESTORDETALLE), async (req, res) => {
+    try {
+        const query = String(req.body?.query || "").trim();
+        if (query.length < 2) return res.json([]);
+
+        const pool = await conexion(BasesDeDatos.AnalisisDeRed);
+        const resultado = await pool.request()
+            .input('query', sql.VarChar, `%${query}%`)
+            .query(`
+                SELECT TOP 15 Id, Nombre, SitioCodigo, PaisNombre, ClienteNombre
+                FROM Contenedor
+                WHERE IsSoftDeleted = 0 AND Discriminator = 'Sitio' AND Nombre LIKE @query
+                ORDER BY Nombre
+            `);
+        return res.json(resultado.recordset);
+    } catch (error) {
+        console.error("Error en crearCriterioOtroGestorDetalleBuscarSitio:", error);
+        return res.status(500).json({ Message: "Error al buscar el Sitio", Error: error.message });
+    }
+});
+
+app.post('/crearCriterioOtroGestorDetalleBuscarCriterio', requirePermission(AREA_CRITERIOOTROGESTORDETALLE, MODULO_CRITERIOOTROGESTORDETALLE), async (req, res) => {
+    try {
+        const { rutaId, sitioId } = req.body || {};
+        if (!rutaId || !sitioId) {
+            return res.status(400).json({ Message: "Debe seleccionar la Ruta y el Sitio." });
+        }
+
+        const pool = await conexion(BasesDeDatos.HojaDeRuta);
+        const resultado = await pool.request()
+            .input('rutaId', sql.UniqueIdentifier, rutaId)
+            .input('sitioId', sql.UniqueIdentifier, sitioId)
+            .query(`
+                SELECT TOP 1 Id
+                FROM CriterioOtroGestor
+                WHERE IsSoftDeleted = 0 AND RutaId = @rutaId AND SitioId = @sitioId
+            `);
+
+        const criterio = resultado.recordset[0];
+        if (!criterio) {
+            return res.status(404).json({ Message: "No existe un Criterio Otro Gestor para esa combinación de Ruta y Sitio. Debe crearlo primero en el módulo Crear Criterio Otro Gestor." });
+        }
+
+        return res.json(criterio);
+    } catch (error) {
+        console.error("Error en crearCriterioOtroGestorDetalleBuscarCriterio:", error);
+        return res.status(500).json({ Message: "Error al buscar el Criterio Otro Gestor", Error: error.message });
+    }
+});
+
+app.post('/crearCriterioOtroGestorDetalleBuscarGestorMerciologico', requirePermission(AREA_CRITERIOOTROGESTORDETALLE, MODULO_CRITERIOOTROGESTORDETALLE), async (req, res) => {
+    try {
+        const query = String(req.body?.query || "").trim();
+        if (query.length < 2) return res.json([]);
+
+        const pool = await conexion(BasesDeDatos.HojaDeRuta);
+        const resultado = await pool.request()
+            .input('query', sql.VarChar, `%${query}%`)
+            .query(`
+                SELECT TOP 15 Id, Nombre, SitioVestaNombre
+                FROM Gestor
+                WHERE IsSoftDeleted = 0 AND Discriminator = 'GestorMerciologico' AND Nombre LIKE @query
+                ORDER BY Nombre
+            `);
+        return res.json(resultado.recordset);
+    } catch (error) {
+        console.error("Error en crearCriterioOtroGestorDetalleBuscarGestorMerciologico:", error);
+        return res.status(500).json({ Message: "Error al buscar el Gestor Merciológico", Error: error.message });
+    }
+});
+
+app.post('/crearCriterioOtroGestorDetalleBuscarGestorAforos', requirePermission(AREA_CRITERIOOTROGESTORDETALLE, MODULO_CRITERIOOTROGESTORDETALLE), async (req, res) => {
+    try {
+        const query = String(req.body?.query || "").trim();
+        if (query.length < 2) return res.json([]);
+
+        const pool = await conexion(BasesDeDatos.HojaDeRuta);
+        const resultado = await pool.request()
+            .input('query', sql.VarChar, `%${query}%`)
+            .query(`
+                SELECT TOP 15 Id, Nombre, SitioVestaNombre
+                FROM Gestor
+                WHERE IsSoftDeleted = 0 AND Discriminator = 'GestorAforos' AND Nombre LIKE @query
+                ORDER BY Nombre
+            `);
+        return res.json(resultado.recordset);
+    } catch (error) {
+        console.error("Error en crearCriterioOtroGestorDetalleBuscarGestorAforos:", error);
+        return res.status(500).json({ Message: "Error al buscar el Gestor de Aforos", Error: error.message });
+    }
+});
+
+app.post('/crearCriterioOtroGestorDetalleCrear', requirePermission(AREA_CRITERIOOTROGESTORDETALLE, MODULO_CRITERIOOTROGESTORDETALLE), async (req, res) => {
+    try {
+        const {
+            criterioOtroGestorId, rutaDescripcion, sitioDescripcion, codigoSku,
+            gestorMerciologicoId, gestorMerciologicoNombre,
+            gestorAforosId, gestorAforosNombre,
+            gestorAforosRespaldoId, gestorAforosRespaldoNombre,
+        } = req.body || {};
+
+        if (!criterioOtroGestorId) {
+            return res.status(400).json({ Message: "Debe seleccionar la Ruta y el Sitio del Criterio Otro Gestor." });
+        }
+        if (!codigoSku || !codigoSku.trim()) {
+            return res.status(400).json({ Message: "Debe indicar el Código de SKU." });
+        }
+        if (!gestorMerciologicoId) {
+            return res.status(400).json({ Message: "Debe seleccionar el Gestor Merciológico." });
+        }
+        if (!gestorAforosId) {
+            return res.status(400).json({ Message: "Debe seleccionar el Gestor de Aforos." });
+        }
+
+        const resp = await fetch("https://hojaderutaapi.vesta-accelerate.com/api/CriterioOtroGestor/CriterioOtroGestorDetalleCreate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                CriterioOtroGestorId: criterioOtroGestorId,
+                CodigoSku: codigoSku.trim(),
+                GestorMerciologicoId: gestorMerciologicoId || null,
+                GestorAforosId: gestorAforosId || null,
+                GestorAforosRespaldoId: gestorAforosRespaldoId || null,
+            })
+        });
+
+        const resultadoExterno = await extraerMensajeErrorHojaRutaApi(resp);
+        if (resultadoExterno.fallo) {
+            console.error(`CriterioOtroGestorDetalleCreate → HTTP ${resp.status} para Criterio ${criterioOtroGestorId}:`, resultadoExterno.crudo);
+            return res.status(400).json({ Message: resultadoExterno.mensaje });
+        }
+
+        const data = resultadoExterno.cuerpo;
+
+        registrarActividad({
+            usuarioId: req.user.id,
+            usuarioNombre: req.user.nombreCompleto,
+            areaKey: AREA_CRITERIOOTROGESTORDETALLE,
+            areaLabel: "Hoja de Ruta",
+            moduloKey: MODULO_CRITERIOOTROGESTORDETALLE,
+            moduloLabel: "Crear Criterio Otro Gestor Detalle",
+            accion: "Agregó un SKU a un Criterio Otro Gestor",
+            referencia: `${rutaDescripcion || ""} / ${sitioDescripcion || ""} / ${codigoSku}`,
+            despues: {
+                CriterioOtroGestorId: criterioOtroGestorId, RutaDescripcion: rutaDescripcion, SitioDescripcion: sitioDescripcion,
+                CodigoSku: codigoSku,
+                GestorMerciologicoId: gestorMerciologicoId, GestorMerciologicoNombre: gestorMerciologicoNombre,
+                GestorAforosId: gestorAforosId, GestorAforosNombre: gestorAforosNombre,
+                GestorAforosRespaldoId: gestorAforosRespaldoId, GestorAforosRespaldoNombre: gestorAforosRespaldoNombre,
+            },
+        });
+
+        return res.json({ Message: "✓ SKU agregado al Criterio Otro Gestor con éxito.", Data: data });
+
+    } catch (error) {
+        console.error("Error en crearCriterioOtroGestorDetalleCrear:", error);
+        return res.status(500).json({ Message: "Error interno del servidor", Error: error.message });
+    }
+});
+
+// ---------------------------------------------------------------------------
+// Record Keeping -- a diferencia de los demás módulos, el método real
+// confirmado en el swagger (GET /api/DocumentosDigitalizados/ActualizarInfoParaCorreo)
+// no recibe parámetros ni cuerpo: es una acción de actualización masiva, no un
+// formulario con datos que capturar (el usuario confirmó que es este endpoint
+// y no su primo POST .../ActualizarInfoParaCorreoPantalla, que sí recibe
+// {Id, Factura} para un registro puntual). Por ser una acción sin manera de
+// "probarla" de forma segura (no hay un FK falso que la haga fallar sin tocar
+// datos reales), NO se probó en vivo contra la API real durante el desarrollo
+// -- se ejecuta de verdad la primera vez que alguien use el botón en el módulo.
+// ---------------------------------------------------------------------------
+const AREA_RECORDKEEPING = 'hojaDeRuta';
+const MODULO_RECORDKEEPING = 'recordKeeping';
+
+app.post('/recordKeepingEjecutar', requirePermission(AREA_RECORDKEEPING, MODULO_RECORDKEEPING), async (req, res) => {
+    try {
+        const resp = await fetch("https://hojaderutaapi.vesta-accelerate.com/api/DocumentosDigitalizados/ActualizarInfoParaCorreo", {
+            method: "GET",
+        });
+
+        const resultadoExterno = await extraerMensajeErrorHojaRutaApi(resp);
+        if (resultadoExterno.fallo) {
+            console.error(`DocumentosDigitalizados/ActualizarInfoParaCorreo → HTTP ${resp.status}:`, resultadoExterno.crudo);
+            return res.status(400).json({ Message: resultadoExterno.mensaje });
+        }
+
+        registrarActividad({
+            usuarioId: req.user.id,
+            usuarioNombre: req.user.nombreCompleto,
+            areaKey: AREA_RECORDKEEPING,
+            areaLabel: "Hoja de Ruta",
+            moduloKey: MODULO_RECORDKEEPING,
+            moduloLabel: "Record Keeping",
+            accion: "Ejecutó la actualización de información para correo de Documentos Digitalizados",
+            referencia: "Record Keeping",
+            despues: {},
+        });
+
+        return res.json({ Message: "✓ Actualización ejecutada con éxito." });
+
+    } catch (error) {
+        console.error("Error en recordKeepingEjecutar:", error);
+        return res.status(500).json({ Message: "Error interno del servidor", Error: error.message });
+    }
+});
+
+// ---------------------------------------------------------------------------
+// Criterio Analista Certificado -- POST /api/CriterioAnalistaCertificado/Create.
+// Se probó en vivo contra la API real con GUIDs vacíos/inexistentes: ClienteId,
+// ProveedorId y GestorDocumentosId son requeridos ("must not be empty"); las
+// descripciones de texto son opcionales (la petición avanzó hasta el guardado
+// en base de datos, donde falló por FK inexistente, como se esperaba con GUIDs
+// de prueba). Mismo patrón que Crear Criterio de Solicitud de Permiso: Cliente
+// = Discriminator 'PersonaJuridicaCliente', Proveedor = 'PersonaProveedor' o
+// 'PersonaJuridicaProveedor'; GestorDocumentosId se filtra a Discriminator
+// 'GestorDocumentos' (mismo filtro que en Crear Criterio DTI/UAD).
+// ---------------------------------------------------------------------------
+const AREA_ANALISTACERT = 'hojaDeRuta';
+const MODULO_ANALISTACERT = 'criterioAnalistaCertificado';
+
+app.post('/criterioAnalistaCertificadoBuscarCliente', requirePermission(AREA_ANALISTACERT, MODULO_ANALISTACERT), async (req, res) => {
+    try {
+        const query = String(req.body?.query || "").trim();
+        if (query.length < 2) return res.json([]);
+
+        const pool = await conexion(BasesDeDatos.Personas);
+        const resultado = await pool.request()
+            .input('query', sql.VarChar, `%${query}%`)
+            .query(`
+                SELECT TOP 15 Id, Nombre, RazonSocial, PaisDescripcion
+                FROM Persona
+                WHERE IsSoftDeleted = 0 AND Discriminator = 'PersonaJuridicaCliente' AND Nombre LIKE @query
+                ORDER BY Nombre
+            `);
+        return res.json(resultado.recordset);
+    } catch (error) {
+        console.error("Error en criterioAnalistaCertificadoBuscarCliente:", error);
+        return res.status(500).json({ Message: "Error al buscar el Cliente", Error: error.message });
+    }
+});
+
+app.post('/criterioAnalistaCertificadoBuscarProveedor', requirePermission(AREA_ANALISTACERT, MODULO_ANALISTACERT), async (req, res) => {
+    try {
+        const query = String(req.body?.query || "").trim();
+        if (query.length < 2) return res.json([]);
+
+        const pool = await conexion(BasesDeDatos.Personas);
+        const resultado = await pool.request()
+            .input('query', sql.VarChar, `%${query}%`)
+            .query(`
+                SELECT TOP 15 Id, Nombre, RazonSocial, PaisDescripcion
+                FROM Persona
+                WHERE IsSoftDeleted = 0 AND Discriminator IN ('PersonaProveedor', 'PersonaJuridicaProveedor') AND Nombre LIKE @query
+                ORDER BY Nombre
+            `);
+        return res.json(resultado.recordset);
+    } catch (error) {
+        console.error("Error en criterioAnalistaCertificadoBuscarProveedor:", error);
+        return res.status(500).json({ Message: "Error al buscar el Proveedor", Error: error.message });
+    }
+});
+
+app.post('/criterioAnalistaCertificadoBuscarGestor', requirePermission(AREA_ANALISTACERT, MODULO_ANALISTACERT), async (req, res) => {
+    try {
+        const query = String(req.body?.query || "").trim();
+        if (query.length < 2) return res.json([]);
+
+        const pool = await conexion(BasesDeDatos.HojaDeRuta);
+        const resultado = await pool.request()
+            .input('query', sql.VarChar, `%${query}%`)
+            .query(`
+                SELECT TOP 15 Id, Nombre, SitioVestaNombre
+                FROM Gestor
+                WHERE IsSoftDeleted = 0 AND Discriminator = 'GestorDocumentos' AND Nombre LIKE @query
+                ORDER BY Nombre
+            `);
+        return res.json(resultado.recordset);
+    } catch (error) {
+        console.error("Error en criterioAnalistaCertificadoBuscarGestor:", error);
+        return res.status(500).json({ Message: "Error al buscar el Gestor de Documentos", Error: error.message });
+    }
+});
+
+app.post('/criterioAnalistaCertificadoCrear', requirePermission(AREA_ANALISTACERT, MODULO_ANALISTACERT), async (req, res) => {
+    try {
+        const {
+            clienteId, clienteDescripcion, proveedorId, proveedorDescripcion,
+            gestorDocumentosId, gestorDocumentosNombre,
+        } = req.body || {};
+
+        if (!clienteId) {
+            return res.status(400).json({ Message: "Debe seleccionar el Cliente." });
+        }
+        if (!proveedorId) {
+            return res.status(400).json({ Message: "Debe seleccionar el Proveedor." });
+        }
+        if (!gestorDocumentosId) {
+            return res.status(400).json({ Message: "Debe seleccionar el Gestor de Documentos." });
+        }
+
+        const resp = await fetch("https://hojaderutaapi.vesta-accelerate.com/api/CriterioAnalistaCertificado/Create", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                ClienteId: clienteId,
+                ClienteDescripcion: clienteDescripcion || null,
+                ProveedorId: proveedorId,
+                ProveedorDescripcion: proveedorDescripcion || null,
+                GestorDocumentosId: gestorDocumentosId,
+            })
+        });
+
+        const resultadoExterno = await extraerMensajeErrorHojaRutaApi(resp);
+        if (resultadoExterno.fallo) {
+            console.error(`CriterioAnalistaCertificado/Create → HTTP ${resp.status} para Cliente ${clienteId}:`, resultadoExterno.crudo);
+            return res.status(400).json({ Message: resultadoExterno.mensaje });
+        }
+
+        const data = resultadoExterno.cuerpo;
+
+        registrarActividad({
+            usuarioId: req.user.id,
+            usuarioNombre: req.user.nombreCompleto,
+            areaKey: AREA_ANALISTACERT,
+            areaLabel: "Hoja de Ruta",
+            moduloKey: MODULO_ANALISTACERT,
+            moduloLabel: "Criterio Analista Certificado",
+            accion: "Creó un Criterio de Analista Certificado",
+            referencia: clienteDescripcion || clienteId,
+            despues: {
+                ClienteId: clienteId, ClienteDescripcion: clienteDescripcion,
+                ProveedorId: proveedorId, ProveedorDescripcion: proveedorDescripcion,
+                GestorDocumentosId: gestorDocumentosId, GestorDocumentosNombre: gestorDocumentosNombre,
+            },
+        });
+
+        return res.json({ Message: "✓ Criterio de Analista Certificado creado con éxito.", Data: data });
+
+    } catch (error) {
+        console.error("Error en criterioAnalistaCertificadoCrear:", error);
+        return res.status(500).json({ Message: "Error interno del servidor", Error: error.message });
+    }
+});
+
 export default app;

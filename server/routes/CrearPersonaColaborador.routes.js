@@ -135,6 +135,26 @@ app.post('/crearPersonaColaboradorBuscarJefe', requirePermission('cfo', 'crearPe
     }
 });
 
+// Alerta de posible duplicado mientras se escribe Nombre/Apellido -- a diferencia del ID
+// Fiscal (que sí se valida como único al crear), el nombre NO bloquea la creación: dos
+// Colaboradores distintos pueden compartir nombre. Solo avisa para que el usuario revise
+// antes de seguir. Reusa el mismo cache/normalizador que la búsqueda de Jefe Inmediato.
+app.post('/crearPersonaColaboradorVerificarDuplicado', requirePermission('cfo', 'crearPersonaColaborador'), async (req, res) => {
+    try {
+        const nombre = normalizar(req.body?.Nombre).trim();
+        const apellido = normalizar(req.body?.Apellido).trim();
+        if (nombre.length < 2 || apellido.length < 2) return res.json([]);
+        const colaboradores = await obtenerColaboradores();
+        const coincidencias = colaboradores
+            .filter((c) => normalizar(c.Nombre).includes(nombre) && normalizar(c.Apellido).includes(apellido))
+            .slice(0, 10);
+        return res.json(coincidencias);
+    } catch (error) {
+        console.error("Error en crearPersonaColaboradorVerificarDuplicado:", error);
+        return res.status(500).json({ Message: "Error al verificar posibles duplicados", Error: error.message });
+    }
+});
+
 function requerido(valor, campo, errores) {
     if (!valor || !String(valor).trim()) errores.push(`${campo} es requerido.`);
 }

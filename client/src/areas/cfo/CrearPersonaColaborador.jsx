@@ -191,6 +191,9 @@ export default function CrearPersonaColaborador() {
   const [puesto, setPuesto] = useState(null);
   const [jefeInmediato, setJefeInmediato] = useState(null);
 
+  const [duplicados, setDuplicados] = useState([]);
+  const [verificandoDuplicado, setVerificandoDuplicado] = useState(false);
+
   const [creando, setCreando] = useState(false);
   const [resultado, setResultado] = useState(null);
   const showToast = useToast();
@@ -221,6 +224,37 @@ export default function CrearPersonaColaborador() {
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Avisa si ya existe un Colaborador con un nombre parecido mientras se escribe -- no bloquea
+  // (dos personas distintas pueden compartir nombre), solo alerta para que se revise antes de
+  // seguir. Con debounce para no golpear al servidor en cada tecla.
+  useEffect(() => {
+    const nombreTrim = nombre.trim();
+    const apellidoTrim = apellido.trim();
+    if (nombreTrim.length < 2 || apellidoTrim.length < 2) {
+      setDuplicados([]);
+      setVerificandoDuplicado(false);
+      return;
+    }
+    setVerificandoDuplicado(true);
+    const timer = setTimeout(async () => {
+      try {
+        const resp = await apiFetch(`/crearPersonaColaboradorVerificarDuplicado`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ Nombre: nombreTrim, Apellido: apellidoTrim })
+        });
+        const data = await resp.json().catch(() => null);
+        setDuplicados(resp.ok && Array.isArray(data) ? data : []);
+      } catch (error) {
+        setDuplicados([]);
+      } finally {
+        setVerificandoDuplicado(false);
+      }
+    }, 400);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nombre, apellido]);
 
   // Cuando se selecciona un Puesto, se usa su Descripción como sugerencia de Cargo (puede
   // editarse después) -- en los datos reales ambos valores casi siempre coinciden.
@@ -338,6 +372,25 @@ export default function CrearPersonaColaborador() {
               style={{ width: "100%", boxSizing: "border-box", padding: "10px 12px", border: "1px solid #dcdfe6", borderRadius: "6px", fontSize: "14px" }} />
           </div>
         </div>
+
+        {verificandoDuplicado && (
+          <p style={{ fontSize: "12px", color: "#697386", margin: "0 0 12px" }}>Verificando si ya existe...</p>
+        )}
+        {!verificandoDuplicado && duplicados.length > 0 && (
+          <div style={{ background: "#fff7ed", border: "1px solid #fdba74", borderRadius: "8px", padding: "10px 14px", marginBottom: "12px", color: "#9a3412", fontSize: "13px" }}>
+            ⚠️ Ya existe{duplicados.length > 1 ? "n" : ""} {duplicados.length} colaborador{duplicados.length > 1 ? "es" : ""} con un nombre parecido. Revise antes de continuar:
+            <ul style={{ margin: "6px 0 0", paddingLeft: "18px" }}>
+              {duplicados.map((d) => (
+                <li key={d.Id}>{d.Nombre} {d.Apellido} — ID Fiscal: {d.IdFiscal || "—"} (Código: {d.CodigoEmpleado || "—"})</li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {!verificandoDuplicado && duplicados.length === 0 && nombre.trim().length >= 2 && apellido.trim().length >= 2 && (
+          <div style={{ background: "#f0fdf4", border: "1px solid #86efac", borderRadius: "8px", padding: "8px 12px", marginBottom: "12px", color: "#166534", fontSize: "13px" }}>
+            ✓ No se encontró ningún Colaborador existente con ese nombre.
+          </div>
+        )}
 
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px", marginBottom: "12px" }}>
           <div className="field">

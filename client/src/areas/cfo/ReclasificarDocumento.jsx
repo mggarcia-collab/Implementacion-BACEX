@@ -1,4 +1,4 @@
-import { useState, useLayoutEffect, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { useToast } from "../../components/Toast.jsx";
 import { apiFetch } from "../../apiClient.js";
 import { useAutorizadorActual } from "./useAutorizadorActual.js";
@@ -50,7 +50,7 @@ const fechaVal = (v) => (v ? dateFmt.format(new Date(v)) : "—");
 const montoVal = (v) => (typeof v === "number" ? currencyFmt.format(v) : val(v));
 const boolVal = (v) => (v === true ? "Sí" : v === false ? "No" : "—");
 
-export default function ReclasificarDocumento() {
+export default function ReclasificarDocumento({ navParams }) {
   const [tipoCriterio, setTipoCriterio] = useState("referencia");
   const [valorCriterio, setValorCriterio] = useState("");
   const [codigoErp, setCodigoErp] = useState("");
@@ -107,18 +107,13 @@ export default function ReclasificarDocumento() {
     setCodigoErpOptions([]);
   };
 
-  const handleBuscar = async () => {
-    if (!hayCriterio) {
-      showToast(`Ingrese al menos un valor de ${tipoCriterioActual.label} para buscar`, "warn");
-      return;
-    }
-    const { referencias, sps, documentosFiscales, documentosSap } = criteriosBusqueda();
+  const buscarCon = async ({ referencias = [], sps = [], documentosFiscales = [], documentosSap = [], codigoErpValor = "" }) => {
     setLoading(true);
     try {
       const response = await apiFetch(`/documentosParaReclasificar`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ referencias, sps, documentosFiscales, documentosSap, codigoErp: codigoErp.trim() || undefined })
+        body: JSON.stringify({ referencias, sps, documentosFiscales, documentosSap, codigoErp: codigoErpValor.trim() || undefined })
       });
       const data = await response.json().catch(() => null);
       if (!response.ok) {
@@ -137,6 +132,32 @@ export default function ReclasificarDocumento() {
       setLoading(false);
     }
   };
+
+  const handleBuscar = () => {
+    if (!hayCriterio) {
+      showToast(`Ingrese al menos un valor de ${tipoCriterioActual.label} para buscar`, "warn");
+      return;
+    }
+    buscarCon({ ...criteriosBusqueda(), codigoErpValor: codigoErp });
+  };
+
+  // Llegada automática desde "Eliminar Gestión / Referencia" cuando el SalesOrder no se puede
+  // eliminar por tener Documentos asociados: ya se sabe la Referencia Operativa, así que se
+  // busca sola para que el usuario reclasifique esos documentos a otra Hoja de Ruta sin tener
+  // que volver a escribirla. El "token" distingue cada llegada para repetir la búsqueda aunque
+  // sea la misma referencia dos veces seguidas.
+  const ultimoTokenRef = useRef(null);
+  useEffect(() => {
+    if (navParams?.referencia && navParams.token !== ultimoTokenRef.current) {
+      ultimoTokenRef.current = navParams.token;
+      setTipoCriterio("referencia");
+      setValorCriterio(navParams.referencia);
+      setCodigoErp("");
+      setCodigoErpOptions([]);
+      buscarCon({ referencias: [navParams.referencia] });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navParams]);
 
   const handleClear = () => {
     setTipoCriterio("referencia");

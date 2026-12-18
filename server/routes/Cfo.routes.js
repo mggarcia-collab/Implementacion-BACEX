@@ -272,6 +272,165 @@ app.post('/habilitarSalesOrder', requirePermission('cfo', 'salesorder'), async (
     }
 });
 
+// Resuelve el Pedido Cliente (columna [factura] de HojaRuta) de la Referencia Operativa
+// NUEVA que va a recibir la Sales Order replicada -- es un campo requerido por
+// ReplicarSalesOrder y el usuario pidió explícitamente que se traiga solo, no que se escriba.
+app.post('/replicarSalesOrderBuscarHojaRuta', requirePermission('cfo', 'replicarSalesOrder'), async (req, res) => {
+    try {
+        const referenciaTrim = String(req.body?.ReferenciaOperativa || "").trim();
+        if (!referenciaTrim) {
+            return res.status(400).json({ Message: "La Referencia Operativa es requerida." });
+        }
+
+        if (!(await referenciaPermitidaPorAduana(req, referenciaTrim))) {
+            return res.status(403).json({ Message: MENSAJE_FUERA_DE_ADUANA });
+        }
+
+        const pool = await conexion(BasesDeDatos.HojaDeRuta);
+        const resultado = await pool.request()
+            .input('referencia', sql.VarChar, referenciaTrim)
+            .query(`
+                SELECT TOP 1
+                    [factura] AS PedidoCliente,
+                    [numerohojaruta] AS NumeroHojaRuta,
+                    [clientedescripcion] AS ClienteDescripcion,
+                    [aduanadescripcion] AS AduanaDescripcion
+                FROM [dbo].[HojaRuta]
+                WHERE [numerohojaruta] = @referencia AND [ISSOFTDELETED] = '0'
+            `);
+
+        if (resultado.recordset.length === 0) {
+            return res.status(404).json({ Message: "No se encontró Hoja de Ruta activa para esa Referencia Operativa." });
+        }
+
+        const fila = resultado.recordset[0];
+        if (!fila.PedidoCliente) {
+            return res.status(400).json({ Message: "Esa Hoja de Ruta no tiene Pedido Cliente (Factura) registrado." });
+        }
+
+        return res.status(200).json(fila);
+    } catch (error) {
+        console.error("Error en replicarSalesOrderBuscarHojaRuta:", error);
+        return res.status(500).json({ Message: "Error interno del servidor", Error: error.message });
+    }
+});
+
+// Resuelve el Id de la Sales Order EXISTENTE que se va a usar de ejemplo/plantilla --
+// SalesOrderIdEjemplo de la API externa se construye a partir de este Id, no de la
+// Referencia Operativa (que es solo lo que el usuario reconoce a simple vista).
+app.post('/replicarSalesOrderBuscarEjemplo', requirePermission('cfo', 'replicarSalesOrder'), async (req, res) => {
+    try {
+        const referenciaTrim = String(req.body?.ReferenciaOperativaEjemplo || "").trim();
+        if (!referenciaTrim) {
+            return res.status(400).json({ Message: "La Referencia Operativa de ejemplo es requerida." });
+        }
+
+        if (!(await referenciaPermitidaPorAduana(req, referenciaTrim))) {
+            return res.status(403).json({ Message: MENSAJE_FUERA_DE_ADUANA });
+        }
+
+        const pool = await conexion(BasesDeDatos.CfoNetCore);
+        const resultado = await pool.request()
+            .input('referencia', sql.VarChar, referenciaTrim)
+            .query(`
+                SELECT [Id], [Status_Value], [IsSoftDeleted]
+                FROM [dbo].[SalesOrder]
+                WHERE [ReferenciaOperativa] = @referencia
+            `);
+
+        if (resultado.recordset.length === 0) {
+            return res.status(404).json({ Message: "No se encontró la Sales Order de ejemplo." });
+        }
+
+        const { Id, Status_Value: status, IsSoftDeleted: eliminada } = resultado.recordset[0];
+        if (eliminada) {
+            return res.status(400).json({ Message: "La Sales Order de ejemplo está eliminada." });
+        }
+
+        return res.status(200).json({ SalesOrderIdEjemplo: Id, Status: status });
+    } catch (error) {
+        console.error("Error en replicarSalesOrderBuscarEjemplo:", error);
+        return res.status(500).json({ Message: "Error interno del servidor", Error: error.message });
+    }
+});
+
+app.post('/replicarSalesOrder', requirePermission('cfo', 'replicarSalesOrder'), async (req, res) => {
+    try {
+        const { ReferenciaOperativa, PedidoCliente, ReferenciaOperativaEjemplo, SalesOrderIdEjemplo, ReplicarLineas, CreatedBy } = req.body;
+
+        const referenciaTrim = String(ReferenciaOperativa || "").trim();
+        const referenciaEjemploTrim = String(ReferenciaOperativaEjemplo || "").trim();
+        const pedidoClienteTrim = String(PedidoCliente || "").trim();
+
+        if (!referenciaTrim) return res.status(400).json({ Message: "La nueva Referencia Operativa es requerida." });
+        if (!pedidoClienteTrim) return res.status(400).json({ Message: "El Pedido Cliente es requerido." });
+        if (!referenciaEjemploTrim) return res.status(400).json({ Message: "La Referencia Operativa de ejemplo es requerida." });
+        if (!SalesOrderIdEjemplo) return res.status(400).json({ Message: "No se pudo resolver el Id de la Sales Order de ejemplo." });
+        if (typeof ReplicarLineas !== "boolean") return res.status(400).json({ Message: "Debe indicar si se replican las líneas (materiales)." });
+        if (!CreatedBy) return res.status(400).json({ Message: "El usuario que autoriza (CreatedBy) es requerido." });
+
+        if (!(await referenciaPermitidaPorAduana(req, referenciaTrim))) {
+            return res.status(403).json({ Message: MENSAJE_FUERA_DE_ADUANA });
+        }
+        if (!(await referenciaPermitidaPorAduana(req, referenciaEjemploTrim))) {
+            return res.status(403).json({ Message: MENSAJE_FUERA_DE_ADUANA });
+        }
+
+        const resp = await fetch("https://cfows.azurewebsites.net/api/SalesOrder/ReplicarSalesOrder", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                CreatedBy,
+                ReferenciaOperativa: referenciaTrim,
+                PedidoCliente: pedidoClienteTrim,
+                // La API externa espera, dentro de Observaciones, la Referencia Operativa
+                // de ejemplo que se tomó como plantilla (indicación explícita del equipo de
+                // sistemas) -- no es una observación libre del usuario.
+                Observaciones: referenciaEjemploTrim,
+                SalesOrderIdEjemplo,
+                ReplicarLineas
+            })
+        });
+
+        if (!resp.ok) {
+            const errText = await resp.text();
+            console.error(`ReplicarSalesOrder → HTTP ${resp.status} para ${referenciaTrim}:`, errText);
+            let errData = null;
+            try { errData = JSON.parse(errText); } catch { /* no era JSON */ }
+            if (errData && errData.IsValid === false) {
+                return res.status(400).json({ Message: errData.Exception?.Message || mensajeDeAzure(errData) || "El servicio externo rechazó la solicitud." });
+            }
+            return res.status(resp.status).json({ Message: "Error al comunicarse con el servicio externo", Detail: errText });
+        }
+
+        const data = await resp.json().catch(() => null);
+        console.log(`ReplicarSalesOrder → ${referenciaTrim}:`, JSON.stringify(data));
+
+        if (data?.IsValid === false) {
+            return res.status(400).json({ Message: data.Exception?.Message || mensajeDeAzure(data) || "Azure rechazó la solicitud." });
+        }
+
+        registrarActividad({
+            usuarioId: req.user.id,
+            usuarioNombre: req.user.nombreCompleto,
+            areaKey: "cfo",
+            areaLabel: "CFO",
+            moduloKey: "replicarSalesOrder",
+            moduloLabel: "Replicar SalesOrder",
+            accion: "Replicó Sales Order",
+            referencia: referenciaTrim,
+            antes: { ReferenciaOperativaEjemplo: referenciaEjemploTrim },
+            despues: { PedidoCliente: pedidoClienteTrim, ReplicarLineas }
+        });
+
+        return res.status(200).json({ Message: "Sales Order replicada con éxito", Data: data });
+
+    } catch (error) {
+        console.error("Error en replicarSalesOrder:", error);
+        return res.status(500).json({ Message: "Error interno del servidor", Error: error.message });
+    }
+});
+
 app.post('/getCliente', requirePermission('cfo', 'salesorder'), async (req, res) => {
     try {
         const { referencia } = req.body;
@@ -1874,12 +2033,16 @@ app.post('/componentePorId', requirePermission('cfo', 'cambio'), async (req, res
     }
 });
 
-app.post('/actualizarComponente', requirePermission('cfo', 'cambio'), async (req, res) => {
+// Asigna el mismo Componente nuevo a una o varias Referencias Operativas (Detalles) en un
+// solo llamado al servicio externo (SalesOrder/UpdateComponenteList ya acepta una lista).
+app.post('/actualizarComponenteLista', requirePermission('cfo', 'cambio'), async (req, res) => {
     try {
-        const { SalesOrderDetalleId, ComponenteId, OficinaVenta, CentroSuministrador, ModifiedBy, Observacion, ComponenteAnteriorDescripcion, ComponenteNuevoDescripcion } = req.body;
+        const { Detalles, ComponenteId, OficinaVenta, CentroSuministrador, ModifiedBy, Observacion, ComponenteNuevoDescripcion } = req.body;
 
-        if (!SalesOrderDetalleId) {
-            return res.status(400).json({ Message: "El detalle del Sales Order (SalesOrderDetalleId) es requerido." });
+        const lista = Array.isArray(Detalles) ? Detalles.filter((d) => d?.SalesOrderDetalleId) : [];
+
+        if (lista.length === 0) {
+            return res.status(400).json({ Message: "Debe seleccionar al menos una Referencia Operativa." });
         }
         if (!ComponenteId) {
             return res.status(400).json({ Message: "Debe seleccionar el nuevo componente." });
@@ -1891,19 +2054,6 @@ app.post('/actualizarComponente', requirePermission('cfo', 'cambio'), async (req
             return res.status(400).json({ Message: "Debe indicar el motivo del cambio." });
         }
 
-        // Solo para la bitácora: la Referencia Operativa es más útil que el
-        // SalesOrderDetalleId (un GUID interno) para saber a qué se le hizo el cambio.
-        const pool = await conexion(BasesDeDatos.CfoNetCore);
-        const infoSalesOrder = await pool.request()
-            .input('salesOrderDetalleId', sql.UniqueIdentifier, SalesOrderDetalleId)
-            .query(`
-                SELECT SO.ReferenciaOperativa
-                FROM [dbo].[SalesOrderDetalle] SD
-                LEFT JOIN [dbo].[SalesOrder] SO ON SO.id = SD.salesOrderId
-                WHERE SD.id = @salesOrderDetalleId
-            `);
-        const referenciaOperativa = infoSalesOrder.recordset[0]?.ReferenciaOperativa;
-
         const resp = await fetch("https://cfows.azurewebsites.net/api/SalesOrder/UpdateComponenteList", {
             method: "POST",
             headers: {
@@ -1912,43 +2062,43 @@ app.post('/actualizarComponente', requirePermission('cfo', 'cambio'), async (req
             body: JSON.stringify({
                 ModifiedBy,
                 Observacion: Observacion.trim(),
-                List: [
-                    { SalesOrderDetalleId, ComponenteId, OficinaVenta, CentroSuministrador }
-                ]
+                List: lista.map((d) => ({ SalesOrderDetalleId: d.SalesOrderDetalleId, ComponenteId, OficinaVenta, CentroSuministrador }))
             })
         });
 
         if (!resp.ok) {
             const errData = await resp.text();
-            console.error(`SalesOrder/UpdateComponenteList → HTTP ${resp.status}:`, errData);
+            console.error(`SalesOrder/UpdateComponenteList (lista) → HTTP ${resp.status}:`, errData);
             return res.status(resp.status).json({ Message: "Error al comunicarse con el servicio externo", Detail: errData });
         }
 
         const data = await resp.json().catch(() => null);
-        console.log(`SalesOrder/UpdateComponenteList → ${SalesOrderDetalleId}:`, JSON.stringify(data));
+        console.log(`SalesOrder/UpdateComponenteList (lista) → ${lista.length} referencia(s):`, JSON.stringify(data));
 
         if (data?.IsValid === false) {
             return res.status(400).json({ Message: mensajeDeAzure(data) || "Azure rechazó la solicitud." });
         }
 
-        registrarActividad({
-            usuarioId: req.user.id,
-            usuarioNombre: req.user.nombreCompleto,
-            areaKey: "cfo",
-            areaLabel: "CFO",
-            moduloKey: "cambio",
-            moduloLabel: "Cambio de Componente",
-            accion: "Actualizó componente",
-            referencia: referenciaOperativa || SalesOrderDetalleId,
-            motivo: Observacion,
-            antes: { Componente: ComponenteAnteriorDescripcion || "—" },
-            despues: { Componente: ComponenteNuevoDescripcion || ComponenteId }
-        });
+        for (const d of lista) {
+            registrarActividad({
+                usuarioId: req.user.id,
+                usuarioNombre: req.user.nombreCompleto,
+                areaKey: "cfo",
+                areaLabel: "CFO",
+                moduloKey: "cambio",
+                moduloLabel: "Cambio de Componente",
+                accion: "Actualizó componente (lote)",
+                referencia: d.ReferenciaOperativa || d.SalesOrderDetalleId,
+                motivo: Observacion,
+                antes: { Componente: d.ComponenteAnteriorDescripcion || "—" },
+                despues: { Componente: ComponenteNuevoDescripcion || ComponenteId }
+            });
+        }
 
-        return res.status(200).json({ Message: "Componente actualizado con éxito", Data: data });
+        return res.status(200).json({ Message: `Componente actualizado con éxito en ${lista.length} referencia(s)`, Data: data });
 
     } catch (error) {
-        console.error("Error en actualizarComponente:", error);
+        console.error("Error en actualizarComponenteLista:", error);
         return res.status(500).json({ Message: "Error interno del servidor", Error: error.message });
     }
 });

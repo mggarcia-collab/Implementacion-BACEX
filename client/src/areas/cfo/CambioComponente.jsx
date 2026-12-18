@@ -13,8 +13,24 @@ export const meta = {
   kind: "primary",
 };
 
+// Permite buscar una o varias Referencias Operativas a la vez (separadas por espacio, coma,
+// punto y coma o salto de línea) -- todo el resto del módulo trabaja igual sin importar si
+// hay una sola o varias.
+const parseReferencias = (valor) => {
+  const vistos = new Set();
+  return String(valor || "")
+    .split(/[\s,;]+/)
+    .map((r) => r.trim())
+    .filter((r) => {
+      if (!r || vistos.has(r)) return false;
+      vistos.add(r);
+      return true;
+    });
+};
+
 export default function CambioComponente({ navParams }) {
   const [referencia, setReferencia] = useState("");
+  const [referenciasBuscadas, setReferenciasBuscadas] = useState([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
   const [aduanaCfo, setAduanaCfo] = useState([]);
@@ -26,6 +42,7 @@ export default function CambioComponente({ navParams }) {
   const [componenteExterno, setComponenteExterno] = useState(null);
   const [buscandoComponentePorId, setBuscandoComponentePorId] = useState(false);
   const [actualizandoComponente, setActualizandoComponente] = useState(false);
+  const [componenteSeleccionado, setComponenteSeleccionado] = useState("");
   const showToast = useToast();
 
   // Lista fija de Componentes "genéricos" por Aduana -- se carga una sola vez, es independiente
@@ -64,12 +81,12 @@ export default function CambioComponente({ navParams }) {
 
   const handleAgregarComponenteExtra = (extraRef) => {
     setComponenteExtra(extraRef);
-    fetchComponente([referencia.trim(), extraRef]);
+    fetchComponente([...referenciasBuscadas, extraRef]);
   };
 
   const handleQuitarComponenteExtra = () => {
     setComponenteExtra("");
-    fetchComponente([referencia.trim()]);
+    fetchComponente(referenciasBuscadas);
   };
 
   // Cuando no hay ninguna Referencia de Ejemplo disponible para comparar, se puede tomar en su
@@ -124,15 +141,17 @@ export default function CambioComponente({ navParams }) {
     }
   };
 
+  // Actualiza TODAS las Referencias Operativas buscadas (una o varias) al mismo Componente
+  // nuevo, en un solo envío al servicio externo.
   const handleActualizarComponente = async ({ componenteId, autorizador, motivo }) => {
-    const filaActual = componenteData.find((r) => r.ReferenciaOperativa === referencia.trim());
-    if (!filaActual) {
-      showToast("No se encontró el detalle de la referencia principal", "warn");
+    const filasActuales = componenteData.filter((r) => referenciasBuscadas.includes(r.ReferenciaOperativa));
+    if (filasActuales.length === 0) {
+      showToast("No se encontró el detalle de la(s) referencia(s) principal(es)", "warn");
       return;
     }
     // El Centro Suministrador y la Oficina de Venta deben quedar como los del componente
     // nuevo (tomado de la referencia de comparación, o del Componente externo elegido), no
-    // los de la referencia original.
+    // los de la(s) referencia(s) original(es).
     const filaComponenteNuevo = componenteData.find((r) => r.Componente_ID === componenteId)
       || (componenteExterno?.Componente_ID === componenteId ? componenteExterno : null);
     if (!filaComponenteNuevo) {
@@ -141,17 +160,20 @@ export default function CambioComponente({ navParams }) {
     }
     setActualizandoComponente(true);
     try {
-      const resp = await apiFetch(`/actualizarComponente`, {
+      const resp = await apiFetch(`/actualizarComponenteLista`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          SalesOrderDetalleId: filaActual.SalesOrderDetalleId,
+          Detalles: filasActuales.map((f) => ({
+            SalesOrderDetalleId: f.SalesOrderDetalleId,
+            ReferenciaOperativa: f.ReferenciaOperativa,
+            ComponenteAnteriorDescripcion: f.Descripcion
+          })),
           ComponenteId: componenteId,
           OficinaVenta: filaComponenteNuevo.OficinaVenta,
           CentroSuministrador: filaComponenteNuevo.CentroSuministrador,
           ModifiedBy: autorizador,
           Observacion: motivo,
-          ComponenteAnteriorDescripcion: filaActual.Descripcion,
           ComponenteNuevoDescripcion: filaComponenteNuevo.Descripcion
         })
       });
@@ -161,8 +183,8 @@ export default function CambioComponente({ navParams }) {
         return;
       }
       showToast(data?.Message || "✓ Componente actualizado con éxito", "ok");
-      const referenciasActuales = componenteExtra ? [referencia.trim(), componenteExtra] : [referencia.trim()];
-      fetchComponente(referenciasActuales);
+      setComponenteSeleccionado("");
+      fetchComponente(componenteExtra ? [...referenciasBuscadas, componenteExtra] : referenciasBuscadas);
     } catch (error) {
       showToast("⚠️ Error de conexión con el servidor", "warn");
     } finally {
@@ -174,37 +196,44 @@ export default function CambioComponente({ navParams }) {
   // cuando se llega desde otro módulo (ej. Habilitar SalesOrder) con una Referencia
   // Operativa ya conocida. Recibe el valor tal cual (no el estado `referencia`, que
   // todavía no se actualizó cuando llega por navegación) para no quedar con un texto viejo.
-  const buscarReferencia = async (referenciaValor) => {
+  // Acepta una o varias Referencias Operativas juntas.
+  const buscarReferencia = async (valorInput) => {
+    const referencias = parseReferencias(valorInput);
+    if (referencias.length === 0) return;
+
     setLoading(true);
     setComponenteExtra("");
     setComponenteExterno(null);
     try {
-      const [respCfo, respHr] = await Promise.all([
-        apiFetch(`/aduanaPorReferencia`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ referencia: referenciaValor })
-        }),
-        apiFetch(`/hojaRutaPorReferencia`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ referencia: referenciaValor })
-        }),
-        fetchComponente([referenciaValor]),
+      const [respsCfo, respsHr] = await Promise.all([
+        Promise.all(referencias.map((ref) =>
+          apiFetch(`/aduanaPorReferencia`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ referencia: ref })
+          }).then(async (resp) => ({ resp, data: await resp.json().catch(() => null) }))
+        )),
+        Promise.all(referencias.map((ref) =>
+          apiFetch(`/hojaRutaPorReferencia`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ referencia: ref })
+          }).then(async (resp) => ({ resp, data: await resp.json().catch(() => null) }))
+        )),
+        fetchComponente(referencias),
       ]);
 
-      const dataCfo = await respCfo.json().catch(() => null);
-      const dataHr = await respHr.json().catch(() => null);
+      const huboErrorCfo = respsCfo.some(({ resp }) => !resp.ok);
+      if (huboErrorCfo) showToast("Error al buscar en Aduana CFO", "warn");
+      setAduanaCfo(respsCfo.flatMap(({ resp, data }) => (resp.ok && Array.isArray(data) ? data : [])));
 
-      if (!respCfo.ok) showToast(dataCfo?.Message || "Error al buscar en Aduana CFO", "warn");
-      if (!respHr.ok) showToast(dataHr?.Message || "Error al buscar en Aduana HR", "warn");
-
-      setAduanaCfo(respCfo.ok && Array.isArray(dataCfo) ? dataCfo : []);
-      const listaHr = respHr.ok && Array.isArray(dataHr) ? dataHr : [];
+      const huboErrorHr = respsHr.some(({ resp }) => !resp.ok);
+      if (huboErrorHr) showToast("Error al buscar en Aduana HR", "warn");
+      const listaHr = respsHr.flatMap(({ resp, data }) => (resp.ok && Array.isArray(data) ? data : []));
       setAduanaHr(listaHr);
 
       // "HR de Ejemplo" depende de los datos que traiga "Aduana En HR" (cliente, aduana
-      // y los primeros 5 caracteres de la gestión), así que solo se consulta si hubo resultado.
+      // y los primeros 5 caracteres de la gestión) de la primera referencia con resultado.
       if (listaHr.length > 0) {
         const { ClienteId, AduanaId, NumeroGestion } = listaHr[0];
         const respEjemplo = await apiFetch(`/hojaRutaEjemplo`, {
@@ -213,17 +242,19 @@ export default function CambioComponente({ navParams }) {
           body: JSON.stringify({
             clienteId: ClienteId,
             aduanaId: AduanaId,
-            gestionPrefix: (NumeroGestion || "").slice(0, 5),
-            excluirNumeroHojaRuta: referenciaValor
+            gestionPrefix: (NumeroGestion || "").slice(0, 5)
           })
         });
         const dataEjemplo = await respEjemplo.json().catch(() => null);
         if (!respEjemplo.ok) showToast(dataEjemplo?.Message || "Error al buscar en HR de Ejemplo", "warn");
-        setHrEjemplo(respEjemplo.ok && Array.isArray(dataEjemplo) ? dataEjemplo : []);
+        const listaEjemplo = respEjemplo.ok && Array.isArray(dataEjemplo) ? dataEjemplo : [];
+        // Nunca ofrecer como "de ejemplo" una referencia que ya es parte de la búsqueda principal.
+        setHrEjemplo(listaEjemplo.filter((r) => !referencias.includes(r.NumeroHojaRuta)));
       } else {
         setHrEjemplo([]);
       }
 
+      setReferenciasBuscadas(referencias);
       setSearched(true);
     } catch (error) {
       showToast("⚠️ Error de conexión con el servidor", "warn");
@@ -234,10 +265,10 @@ export default function CambioComponente({ navParams }) {
 
   const handleBuscar = async () => {
     if (!referencia.trim()) {
-      showToast("Ingrese una Referencia Operativa / Hoja de Ruta para buscar", "warn");
+      showToast("Ingrese una o varias Referencias Operativas / Hojas de Ruta para buscar", "warn");
       return;
     }
-    await buscarReferencia(referencia.trim());
+    await buscarReferencia(referencia);
   };
 
   // Llegada automática desde otro módulo (ej. Habilitar SalesOrder) con una Referencia
@@ -249,19 +280,21 @@ export default function CambioComponente({ navParams }) {
     if (navParams?.referencia && navParams.token !== ultimoTokenNav.current) {
       ultimoTokenNav.current = navParams.token;
       setReferencia(navParams.referencia);
-      buscarReferencia(navParams.referencia.trim());
+      buscarReferencia(navParams.referencia);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [navParams]);
 
   const handleClear = () => {
     setReferencia("");
+    setReferenciasBuscadas([]);
     setAduanaCfo([]);
     setAduanaHr([]);
     setHrEjemplo([]);
     setComponenteData([]);
     setComponenteExtra("");
     setComponenteExterno(null);
+    setComponenteSeleccionado("");
     setSearched(false);
   };
 
@@ -278,6 +311,16 @@ export default function CambioComponente({ navParams }) {
     </div>
   );
 
+  // Candidatos de Componente nuevo: cualquier fila de componenteData que NO sea una de las
+  // Referencias buscadas (es decir, viene de una Referencia de comparación), más el
+  // Componente externo elegido.
+  const opcionesComponenteNuevo = [
+    ...componenteData
+      .filter((r) => !referenciasBuscadas.includes(r.ReferenciaOperativa))
+      .map((r) => ({ value: r.Componente_ID, label: `${r.Descripcion} — ${r.ReferenciaOperativa}` })),
+    ...(componenteExterno ? [{ value: componenteExterno.Componente_ID, label: `${componenteExterno.Descripcion} — ${componenteExterno.ReferenciaOperativa}` }] : []),
+  ];
+
   return (
     <div style={{ position: "relative", zIndex: 1 }}>
       <div style={{ borderBottom: "1px solid #eaeaea", paddingBottom: "10px", marginBottom: "14px" }}>
@@ -291,10 +334,10 @@ export default function CambioComponente({ navParams }) {
         </span>
         <input
           type="text"
-          placeholder="Ej: MM-MM-H26-717"
+          placeholder="Ej: MM-MM-H26-717 (separe varias con espacio o coma)"
           value={referencia}
           onChange={(e) => setReferencia(e.target.value)}
-          style={{ width: "220px", padding: "7px 10px", border: "1px solid #dcdfe6", borderRadius: "6px", fontSize: "13px" }}
+          style={{ width: "320px", padding: "7px 10px", border: "1px solid #dcdfe6", borderRadius: "6px", fontSize: "13px" }}
           disabled={loading}
         />
         <button className="btn primary" onClick={handleBuscar} disabled={loading} style={{ padding: "6px 16px", fontSize: "13px" }}>
@@ -325,6 +368,7 @@ export default function CambioComponente({ navParams }) {
             onQuitarExterno: handleQuitarComponenteExterno,
             onUsarComponentePorId: handleUsarComponentePorId,
             buscandoComponentePorId,
+            componenteSeleccionado,
           },
         })}
         {renderCuadro({
@@ -333,15 +377,12 @@ export default function CambioComponente({ navParams }) {
           Component: UpdateComponente,
           full: true,
           extraProps: {
-            filaActual: componenteData.find((r) => r.ReferenciaOperativa === referencia.trim()) || null,
-            opciones: [
-              ...componenteData
-                .filter((r) => r.ReferenciaOperativa !== referencia.trim())
-                .map((r) => ({ value: r.Componente_ID, label: `${r.Descripcion} — ${r.ReferenciaOperativa}` })),
-              ...(componenteExterno ? [{ value: componenteExterno.Componente_ID, label: `${componenteExterno.Descripcion} — ${componenteExterno.ReferenciaOperativa}` }] : []),
-            ],
+            filasActuales: componenteData.filter((r) => referenciasBuscadas.includes(r.ReferenciaOperativa)),
+            opciones: opcionesComponenteNuevo,
             onActualizar: handleActualizarComponente,
             actualizando: actualizandoComponente,
+            componenteSeleccionado,
+            onSeleccionarComponente: setComponenteSeleccionado,
           },
         })}
       </div>

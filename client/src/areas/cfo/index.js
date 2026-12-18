@@ -18,6 +18,7 @@ import CambioCanalSalesOrder, { meta as cambioCanalMeta } from "./CambioCanalSal
 import ReclasificarDocumento, { meta as reclasificarDocumentoMeta } from "./ReclasificarDocumento.jsx";
 import EliminarGestionReferencia, { meta as eliminarGestionReferenciaMeta } from "./EliminarGestionReferencia.jsx";
 import CrearPersonaColaborador, { meta as crearPersonaColaboradorMeta } from "./CrearPersonaColaborador.jsx";
+import ReplicarSalesOrder, { meta as replicarSalesOrderMeta } from "./ReplicarSalesOrder.jsx";
 
 export const label = "CFO / Finanzas";
 export const icon = "📊";
@@ -43,13 +44,14 @@ export const modules = {
   reclasificarDocumento: { ...reclasificarDocumentoMeta, Component: ReclasificarDocumento },
   eliminarGestionReferencia: { ...eliminarGestionReferenciaMeta, Component: EliminarGestionReferencia },
   crearPersonaColaborador: { ...crearPersonaColaboradorMeta, Component: CrearPersonaColaborador },
+  replicarSalesOrder: { ...replicarSalesOrderMeta, Component: ReplicarSalesOrder },
 };
 
 // Agrupa los módulos de CFO en el sidebar para que no se vean como una lista plana larga.
 // "Documentos" se separó en Crear vs Modificar (eran 6 módulos juntos) y Línea Material se
 // movió de Eliminación a Modificar Documentos, ya que ese módulo agrega y edita, no solo elimina.
 export const groups = [
-  { label: "Gestión", modules: ["cambio", "salesorder"] },
+  { label: "Gestión", modules: ["cambio", "salesorder", "replicarSalesOrder"] },
   { label: "Crear Documentos", modules: ["docProvisionalNic", "cuadrilla", "crearDocumentosPostFacturacion", "crearEspecieFiscal"] },
   { label: "Modificar Documentos", modules: ["habDoc", "redondeo", "eliminarModificarLineaMaterial", "indicadorImpuesto", "cambioCanal", "reclasificarDocumento"] },
   { label: "Eliminación / Anulación", modules: ["contrarecibo", "elimDoc", "anulacionFacturas", "eliminarGestionReferencia"] },

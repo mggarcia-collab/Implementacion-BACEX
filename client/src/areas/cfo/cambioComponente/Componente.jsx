@@ -20,6 +20,7 @@ export default function Componente({
   onQuitarExterno,
   onUsarComponentePorId,
   buscandoComponentePorId = false,
+  componenteSeleccionado = "",
 }) {
   const [seleccion, setSeleccion] = useState("");
   const [preguntarExterno, setPreguntarExterno] = useState(false);
@@ -172,16 +173,24 @@ export default function Componente({
               </tr>
             </thead>
             <tbody>
-              {resultados.map((r, i) => (
-                <tr key={r.SalesOrderDetalleId || `${r.ReferenciaOperativa}-${r.Componente_ID}-${i}`}>
-                  <td style={{ fontWeight: "600", color: "#334155" }}>{r.ReferenciaOperativa}</td>
-                  <td>{r.Componente_ID}</td>
-                  <td>{r.Descripcion}</td>
-                  <td>{r.CentroSuministrador}</td>
-                  <td>{r.OficinaVenta}</td>
-                  <td>{r.IsSoftDeleted ? "SI" : "NO"}</td>
-                </tr>
-              ))}
+              {resultados.map((r, i) => {
+                const esSeleccionado = componenteSeleccionado && r.Componente_ID === componenteSeleccionado;
+                return (
+                  <tr
+                    key={r.SalesOrderDetalleId || `${r.ReferenciaOperativa}-${r.Componente_ID}-${i}`}
+                    style={esSeleccionado ? { background: "#dcfce7", outline: "2px solid #22c55e", outlineOffset: "-2px" } : undefined}
+                  >
+                    <td style={{ fontWeight: "600", color: esSeleccionado ? "#166534" : "#334155" }}>
+                      {esSeleccionado && "✓ "}{r.ReferenciaOperativa}
+                    </td>
+                    <td style={esSeleccionado ? { fontWeight: "600", color: "#166534" } : undefined}>{r.Componente_ID}</td>
+                    <td style={esSeleccionado ? { fontWeight: "600", color: "#166534" } : undefined}>{r.Descripcion}</td>
+                    <td>{r.CentroSuministrador}</td>
+                    <td>{r.OficinaVenta}</td>
+                    <td>{r.IsSoftDeleted ? "SI" : "NO"}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

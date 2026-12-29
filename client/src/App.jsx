@@ -17,6 +17,38 @@ import AlertasCampana from "./components/AlertasCampana.jsx";
 const ADMIN_KEY = "__admin__";
 const BITACORA_KEY = "__bitacora__";
 
+// Color de ícono por área, solo para las tarjetas de primer nivel en Inicio (no para los
+// módulos dentro de cada área, que siguen con el dorado/azul por defecto de card-icon).
+const AREA_COLORS = {
+  cfo: "blue",
+  red: "sky",
+  errores25: "orange",
+  soporte: "purple",
+  hojaDeRuta: "teal",
+  [ADMIN_KEY]: "purple",
+  [BITACORA_KEY]: "teal",
+};
+
+function normalizarBusqueda(texto) {
+  return (texto || "")
+    .toString()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+// Mismo color por área que ya usa el riel colapsado/acordeón del sidebar (mod-icon), para
+// que los resultados de la búsqueda se vean consistentes con el resto del menú.
+const SIDEBAR_ICON_COLOR = {
+  cfo: "blue",
+  red: "green",
+  errores25: "red",
+  hojaDeRuta: "teal",
+  soporte: "purple",
+  [ADMIN_KEY]: "amber",
+};
+
 function saludoSegunHora() {
   const hora = new Date().getHours();
   if (hora < 12) return "Buenos días";
@@ -83,6 +115,33 @@ function AppShell() {
   }, [hasPermission]);
 
   const areaKeys = Object.keys(visibleAreas);
+
+  // Buscador del sidebar: aplana todas las áreas visibles (+ Administración/Bitácora si es
+  // admin) en una sola lista de módulos, para poder encontrar uno por nombre sin tener que
+  // saber de antemano en qué área está ni desplegar el acordeón correcto.
+  const [sidebarSearch, setSidebarSearch] = useState("");
+  const todosLosModulos = useMemo(() => {
+    const lista = [];
+    const agregarArea = (areaKey, area) => {
+      for (const [moduloKey, modulo] of Object.entries(area.modules)) {
+        lista.push({ areaKey, areaLabel: area.label, moduloKey, modulo });
+      }
+    };
+    for (const [areaKey, area] of Object.entries(visibleAreas)) agregarArea(areaKey, area);
+    if (usuario.isAdmin) {
+      agregarArea(ADMIN_KEY, adminArea);
+      agregarArea(BITACORA_KEY, bitacoraArea);
+    }
+    return lista;
+  }, [visibleAreas, usuario.isAdmin]);
+
+  const sidebarSearchNormalizado = normalizarBusqueda(sidebarSearch);
+  const resultadosBusqueda = sidebarSearchNormalizado
+    ? todosLosModulos.filter(({ areaLabel, modulo }) =>
+        normalizarBusqueda(modulo.label).includes(sidebarSearchNormalizado) ||
+        normalizarBusqueda(areaLabel).includes(sidebarSearchNormalizado)
+      )
+    : [];
   // Nada seleccionado al entrar: se ve una bienvenida hasta que se elija un módulo
   // puntual desde el sidebar, en vez de aterrizar de una vez en el Panel de Control
   // de la primera área.
@@ -121,6 +180,7 @@ function AppShell() {
     setActiveModule(moduloKey);
     setExpandedAreas((prev) => new Set(prev).add(areaKey));
     setNavParams(params);
+    setSidebarSearch("");
   };
 
   const handleExitModule = () => {
@@ -272,6 +332,41 @@ function AppShell() {
             <span>Módulos</span>
           </div>
 
+          <div className="sidebar-search">
+            <span className="sidebar-search-icon">🔍</span>
+            <input
+              type="text"
+              placeholder="Buscar módulo..."
+              value={sidebarSearch}
+              onChange={(e) => setSidebarSearch(e.target.value)}
+            />
+            {sidebarSearch && (
+              <button type="button" className="sidebar-search-clear" onClick={() => setSidebarSearch("")} title="Limpiar búsqueda">×</button>
+            )}
+          </div>
+
+          {sidebarSearchNormalizado ? (
+            <div className="sidebar-search-results">
+              {resultadosBusqueda.length === 0 ? (
+                <div className="sidebar-search-empty">Sin resultados para "{sidebarSearch}"</div>
+              ) : (
+                resultadosBusqueda.map(({ areaKey, areaLabel, moduloKey, modulo }) => (
+                  <div
+                    key={`${areaKey}-${moduloKey}`}
+                    className={`sidebar-search-item${activeArea === areaKey && activeModule === moduloKey ? " active" : ""}`}
+                    onClick={() => handleSelectModule(areaKey, moduloKey)}
+                  >
+                    <div className={`mod-icon ${SIDEBAR_ICON_COLOR[areaKey] || ""}`}>{modulo.icon}</div>
+                    <div className="sidebar-search-item-text">
+                      <strong>{modulo.label}</strong>
+                      <span>{areaLabel}</span>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          ) : (
+            <>
           {visibleAreas.cfo && (
             <div>
               <div className={`mod-item m-cfo${activeArea === "cfo" ? " active" : ""}`} onClick={() => toggleAreaExpand("cfo")}>
@@ -339,6 +434,8 @@ function AppShell() {
               <div className="mod-name"><strong>Bitácora</strong><span>{bitacoraArea.modules.bitacora.desc}</span></div>
             </div>
           )}
+            </>
+          )}
         </div>
 
         {/* Soporte queda aparte, pegado abajo del todo (separado con línea), para que no se
@@ -375,9 +472,24 @@ function AppShell() {
               }}>
                 <img src="/vesta-logo.png" alt="" style={{ width: "100%", height: "100%", objectFit: "contain" }} />
               </div>
-              <div className="panel-header" style={{ position: "relative", zIndex: 1 }}>
+              <div className="home-hero" style={{ position: "relative", zIndex: 1 }}>
+                <svg className="home-hero-skyline" viewBox="0 0 360 140" preserveAspectRatio="xMaxYMax slice" aria-hidden="true">
+                  <rect x="20" y="70" width="28" height="70" fill="white" />
+                  <rect x="54" y="45" width="24" height="95" fill="white" />
+                  <rect x="84" y="85" width="22" height="55" fill="white" />
+                  <rect x="112" y="30" width="26" height="110" fill="white" />
+                  <rect x="123" y="14" width="4" height="16" fill="white" />
+                  <rect x="144" y="60" width="24" height="80" fill="white" />
+                  <rect x="174" y="92" width="20" height="48" fill="white" />
+                  <rect x="200" y="50" width="26" height="90" fill="white" />
+                  <rect x="232" y="75" width="22" height="65" fill="white" />
+                  <rect x="260" y="38" width="24" height="102" fill="white" />
+                  <rect x="271" y="20" width="4" height="18" fill="white" />
+                  <rect x="290" y="65" width="22" height="75" fill="white" />
+                  <rect x="318" y="88" width="26" height="52" fill="white" />
+                </svg>
                 <h1>{saludo}{usuario.nombreCompleto ? `, ${usuario.nombreCompleto}` : ""}</h1>
-                <p style={{ textTransform: "capitalize" }}>{fechaHoy}</p>
+                <p>Panel central de gestión y operaciones <span style={{ opacity: 0.6 }}>|</span> <span style={{ textTransform: "capitalize" }}>{fechaHoy}</span></p>
               </div>
 
               {(() => {
@@ -411,9 +523,11 @@ function AppShell() {
                                   onClick={() => handleSelectModule(areaKey, moduloKey)}
                                 >
                                   <div className={`card-icon${modulo.kind === "danger" ? " red" : ""}`}>{modulo.icon}</div>
-                                  <h4>{modulo.label}</h4>
-                                  <p>{modulo.desc}</p>
-                                  <div className="card-arr">→</div>
+                                  <div className="card-text">
+                                    <h4>{modulo.label}</h4>
+                                    <p>{modulo.desc}</p>
+                                  </div>
+                                  <div className="card-arr">›</div>
                                 </div>
                               );
                             })}
@@ -433,9 +547,11 @@ function AppShell() {
                             return (
                               <div key={grupo.label} className="home-card" onClick={() => setHomeGroupLabel(grupo.label)}>
                                 <div className="card-icon">{iconoGrupo}</div>
-                                <h4>{grupo.label}</h4>
-                                <p>{modulosDelGrupo.length} módulo{modulosDelGrupo.length !== 1 ? "s" : ""}</p>
-                                <div className="card-arr">→</div>
+                                <div className="card-text">
+                                  <h4>{grupo.label}</h4>
+                                  <p>{modulosDelGrupo.length} módulo{modulosDelGrupo.length !== 1 ? "s" : ""}</p>
+                                </div>
+                                <div className="card-arr">›</div>
                               </div>
                             );
                           })}
@@ -455,9 +571,11 @@ function AppShell() {
                             onClick={() => handleSelectModule(areaKey, moduloKey)}
                           >
                             <div className={`card-icon${modulo.kind === "danger" ? " red" : ""}`}>{modulo.icon}</div>
-                            <h4>{modulo.label}</h4>
-                            <p>{modulo.desc}</p>
-                            <div className="card-arr">→</div>
+                            <div className="card-text">
+                              <h4>{modulo.label}</h4>
+                              <p>{modulo.desc}</p>
+                            </div>
+                            <div className="card-arr">›</div>
                           </div>
                         ))}
                       </div>
@@ -476,10 +594,12 @@ function AppShell() {
                           : (() => { setHomeAreaKey(areaKey); setHomeGroupLabel(null); })()
                         }
                       >
-                        <div className="card-icon">{area.icon || "👤"}</div>
-                        <h4>{area.label}</h4>
-                        <p>{Object.keys(area.modules).length} módulo{Object.keys(area.modules).length !== 1 ? "s" : ""}</p>
-                        <div className="card-arr">→</div>
+                        <div className={`card-icon ${AREA_COLORS[areaKey] || ""}`}>{area.icon || "👤"}</div>
+                        <div className="card-text">
+                          <h4>{area.label}</h4>
+                          <p>{Object.keys(area.modules).length} módulo{Object.keys(area.modules).length !== 1 ? "s" : ""}</p>
+                        </div>
+                        <div className="card-arr">›</div>
                       </div>
                     ))}
                   </div>

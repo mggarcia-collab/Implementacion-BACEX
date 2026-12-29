@@ -43,42 +43,44 @@ export default function ActividadReciente({ limite = 10, onVerTodo }) {
 
   return (
     <div className="actividad-reciente" style={{ position: "relative", zIndex: 1, marginTop: "28px" }}>
-      <div className="actividad-reciente-header">
-        <h3 className="actividad-titulo">Actividad reciente</h3>
-        {onVerTodo && (
-          <button type="button" className="actividad-ver-todo" onClick={onVerTodo}>
-            Ver toda la bitácora →
-          </button>
-        )}
-      </div>
-      <div className="actividad-tabla-wrap">
-        <table className="actividad-reciente-tabla">
-          <thead>
-            <tr>
-              <th>Fecha y hora</th>
-              <th>Módulo</th>
-              <th>Actividad</th>
-              <th>Usuario</th>
-            </tr>
-          </thead>
-          <tbody>
-            {cargando ? (
-              <tr><td colSpan={4} className="actividad-vacio">Cargando…</td></tr>
-            ) : (
-              actividades.map((a) => {
-                const colores = COLORES_ACTIVIDAD[categoriaActividad(a.accion)];
-                return (
-                  <tr key={a.id}>
-                    <td>{formatearFecha(a.fecha)}</td>
-                    <td className="col-modulo">{a.moduloLabel || a.areaLabel}</td>
-                    <td style={{ color: colores.color, fontWeight: 600 }}>{a.accion}</td>
-                    <td>{a.usuarioNombre}</td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
+      <div className="actividad-reciente-card">
+        <div className="actividad-reciente-header">
+          <h3 className="actividad-titulo">🕐 Actividad reciente</h3>
+          {onVerTodo && (
+            <button type="button" className="actividad-ver-todo" onClick={onVerTodo}>
+              Ver toda la bitácora →
+            </button>
+          )}
+        </div>
+        <div className="actividad-tabla-wrap">
+          <table className="actividad-reciente-tabla">
+            <thead>
+              <tr>
+                <th>Fecha y hora</th>
+                <th>Módulo</th>
+                <th>Actividad</th>
+                <th>Usuario</th>
+              </tr>
+            </thead>
+            <tbody>
+              {cargando ? (
+                <tr><td colSpan={4} className="actividad-vacio">Cargando…</td></tr>
+              ) : (
+                actividades.map((a) => {
+                  const colores = COLORES_ACTIVIDAD[categoriaActividad(a.accion)];
+                  return (
+                    <tr key={a.id}>
+                      <td>{formatearFecha(a.fecha)}</td>
+                      <td className="col-modulo">{a.moduloLabel || a.areaLabel}</td>
+                      <td style={{ color: colores.color, fontWeight: 600 }}>{a.accion}</td>
+                      <td>{a.usuarioNombre}</td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );
